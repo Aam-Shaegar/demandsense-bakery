@@ -1,0 +1,195 @@
+export type Card = {
+  sku: string;
+  name: string;
+  group: string;
+  version: number;
+  valid_from: string;
+  tray: number;
+  thaw: number;
+  proof: number;
+  bake: number;
+  cool: number;
+  temperature: number;
+  life: number;
+  price: number;
+  cost: number;
+  disposal: number;
+  markdown: number;
+  substitutes: string[];
+  ingredients: Record<string, number>;
+  approved: boolean;
+};
+export type Oven = {
+  id: string;
+  name: string;
+  trays: number;
+  temperatures: number[];
+  available: boolean;
+  setup: number;
+  start_cost: number;
+};
+export type Reserve = { id: string; sku: string; units: number; due: string };
+export type ShiftRef = { id: string; start: string; end: string };
+export type Shift = ShiftRef & {
+  store: string;
+  ovens: Oven[];
+  blanks: Record<string, number>;
+  reserves: Reserve[];
+  shelf_limit: Record<string, number>;
+  staff: { start: string; end: string; people: number }[];
+  regular_until: string | null;
+};
+export type Store = {
+  id: string;
+  name: string;
+  timezone: string;
+  daily_only: boolean;
+};
+export type Load = {
+  id: string;
+  oven: string;
+  card: Card;
+  start: string;
+  trays: number;
+};
+export type Option = { units: number; expected_sales: number; margin: number };
+export type Plan = {
+  shift: string;
+  revision: number;
+  loads: Load[];
+  state: "approved" | "draft";
+  reason: string;
+  model: string | null;
+  snapshot: string | null;
+  solver: string;
+  advice: {
+    alternatives?: Option[];
+    margin?: number;
+    warning?: string;
+    forecast?: {
+      source: string;
+      items: {
+        sku_id: string;
+        p10: number;
+        p50: number;
+        p90: number;
+        status: string;
+        deficit: number;
+      }[];
+    };
+  };
+};
+export type Batch = {
+  load: Load;
+  started: string;
+  author: string;
+  yielded: string | null;
+  good: number;
+  reject: number;
+  placed: Record<string, number>;
+};
+export type Lot = {
+  batch: string;
+  sku: string;
+  quantity: number;
+  shelf: number;
+  expires: string;
+};
+export type Balance = {
+  lots: Record<string, Lot>;
+  batches: Record<string, Batch>;
+  sold: number;
+  revenue: number;
+  produced: number;
+  waste: number;
+  conflicts: string[];
+  closed: boolean;
+};
+export type Total = {
+  day: string;
+  name: string;
+  store: string;
+  shift: string;
+  closed: boolean;
+  revenue: number;
+  costs: number;
+  startup: number;
+  disposal: number;
+  overtime: number;
+  margin: number;
+  sold: number;
+  produced: number;
+  waste: number;
+  waste_rate: number | null;
+  absence: number;
+  deviations: number;
+};
+export type Facts = {
+  key: string;
+  at: string;
+  revision: number;
+  actor: string;
+  source: string;
+  detail: {
+    kind: string;
+    batch?: string;
+    units?: number;
+    good?: number;
+    reject?: number;
+    reason?: string;
+    load?: Load;
+  };
+};
+export type View = {
+  data: {
+    store: Store;
+    shift: Shift;
+    as_of: string;
+    generation: number;
+    revision: number;
+    approved: Plan | null;
+    cards: Record<string, Card>;
+    balance: Balance;
+    complete_to: string | null;
+    unresolved: number;
+  };
+  latest: Plan | null;
+  events: Facts[];
+  totals: Total | null;
+};
+export type Profile = {
+  actor: string;
+  roles: string[];
+  network: string;
+  now: string;
+  stores: { store: Store; shifts: ShiftRef[] }[];
+};
+export type Action = {
+  key: string;
+  kind: "start" | "yield" | "shelf" | "waste" | "transfer_out";
+  at: string;
+  plan: number;
+  batch: string;
+  units: number;
+  reject: number;
+  reason?: string;
+};
+export type Connection = { training: boolean; automatic: boolean };
+export type Work = {
+  profile: Profile;
+  view: View;
+  pending: Action[];
+  synced: number;
+  info: Connection;
+};
+export type PanelProps = {
+  work: Work;
+  now: number;
+  online: boolean;
+  busy: boolean;
+  run: (task: () => Promise<unknown>, message: string) => Promise<boolean>;
+  sync: () => Promise<void>;
+  notify: (msg: string, error?: boolean) => void;
+  select: (store: string, shift: string, page?: string) => Promise<void>;
+  record: (action: Action) => Promise<boolean>;
+};

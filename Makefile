@@ -1,9 +1,17 @@
 export PATH := $(CURDIR)/.venv/bin:$(PATH)
 
-.PHONY: setup check archive
+.PHONY: setup check archive web-build full
 setup:
 	uv sync --locked --all-extras
 	git config core.hooksPath .githooks
+	npm --prefix web ci --ignore-scripts --no-fund --no-audit
+
+web-build:
+	npm --prefix web run check
+	npm --prefix web run build
+
+full: web-build
+	DS_BROWSER=1 $(MAKE) check
 
 check:
 	python tools/guard.py index

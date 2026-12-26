@@ -1,0 +1,27 @@
+{
+  "name": "demandsense-counter",
+  "version": "1.0.0-rc.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && node build.mjs",
+    "check": "prettier --check src tests public/sw.js *.mjs && node check.mjs",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@babel/parser": "8.1.9",
+    "@playwright/test": "1.66.0",
+    "@resvg/resvg-js": "2.6.2",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "prettier": "3.10.3",
+    "typescript": "7.1.2"
+  },
+  "dependencies": {
+    "@fontsource-variable/golos-text": "6.0.0",
+    "lucide-react": "1.96.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

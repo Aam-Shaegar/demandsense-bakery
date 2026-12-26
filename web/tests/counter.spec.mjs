@@ -1,0 +1,77 @@
+import { test, expect } from "@playwright/test";
+import { mkdir } from "node:fs/promises";
+const folder = process.env.DS_PREVIEW;
+const shot = async (page, file) => {
+  await mkdir(folder, { recursive: true });
+  await page.screenshot({ path: folder + "/" + file + ".png", fullPage: true });
+};
+test("План, экраны, планшет без сети и повтор доставки", async ({
+  page,
+  context,
+}) => {
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/?training");
+  await expect(page.getByRole("heading", { name: "План дня" })).toBeVisible();
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  await shot(page, "plan");
+  await page.getByRole("button", { name: "Список", exact: true }).click();
+  await expect(page.getByRole("table").first()).toBeVisible();
+  await page.getByRole("button", { name: "Изменить партию" }).click();
+  await page.getByLabel("Причина изменения").fill("Проверка графика");
+  await page.getByRole("button", { name: "Сохранить черновик" }).click();
+  await expect(page.getByText("Черновик · v3")).toBeVisible();
+  await page.getByRole("button", { name: "Утвердить", exact: true }).click();
+  await page.getByRole("button", { name: "Выдать задания пекарю" }).click();
+  await expect(page.getByText("Утверждён · v4")).toBeVisible();
+  for (const [name, title, file] of [
+    ["Сеть", "Сеть пекарен", "network"],
+    ["Техкарты", "Технологические карты", "cards"],
+    ["Обмен", "Обмен данными", "exchange"],
+  ]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await shot(page, file);
+  }
+  await page.getByRole("button", { name: "Смена пекаря", exact: true }).click();
+  await page.setViewportSize({ width: 1024, height: 820 });
+  await expect(
+    page.getByRole("button", { name: "Запустить выпечку", exact: true }),
+  ).toBeEnabled();
+  await shot(page, "tablet");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(
+    page.getByRole("button", { name: "Запустить выпечку", exact: true }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await shot(page, "mobile");
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText("Офлайн", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: "Запустить выпечку", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Подтвердить", exact: true }).click();
+  await expect(page.getByText("Ожидают отправки · 1")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Ожидают отправки · 1")).toBeVisible();
+  await shot(page, "offline");
+  const request = page.waitForRequest((req) => req.url().endsWith("/actions"));
+  await context.setOffline(false);
+  const upload = await request;
+  await expect(page.getByText("Очередь пуста")).toBeVisible();
+  const body = upload.postDataJSON();
+  const duplicate = await context.request.post("/api/v1/shifts/day/actions", {
+    data: body,
+    headers: { "X-Requested-With": "DemandSense" },
+  });
+  expect(duplicate.ok()).toBeTruthy();
+  const current = await (
+    await context.request.get("/api/v1/shifts/day")
+  ).json();
+  expect(current.events.filter((e) => e.key === body[0].key)).toHaveLength(1);
+  expect(errors).toEqual([]);
+});

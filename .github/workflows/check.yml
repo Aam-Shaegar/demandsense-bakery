@@ -26,4 +26,9 @@ jobs:
       - run: |
           docker run -d --name ds-object-test -p 127.0.0.1:18734:8333 -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e S3_BUCKET chrislusf/seaweedfs:4.48 mini -dir=/data
           curl --retry 20 --retry-delay 1 --retry-connrefused --silent -o /dev/null "$DS_S3_ENDPOINT"
-      - run: make check
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26.3.1
+      - run: npm --prefix web ci --ignore-scripts --no-fund --no-audit
+      - run: web/node_modules/.bin/playwright install --with-deps chromium
+      - run: make full
