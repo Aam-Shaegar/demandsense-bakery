@@ -1,0 +1,19 @@
+name: Проверка DemandSense
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: 0.14.0
+      - run: uv sync --frozen --all-extras
+      - run: .venv/bin/python tools/guard.py history
+      - run: make check
