@@ -80,6 +80,7 @@ class Inputs(Entity):
     cards: dict[Id, Card]
     balance: Balance
     complete_to: Instant | None
+    unresolved: Count = 0
 
     @property
     def fixed(self) -> tuple[Load, ...]:

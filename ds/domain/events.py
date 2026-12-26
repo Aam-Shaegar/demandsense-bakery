@@ -70,6 +70,13 @@ class Check(Entity):
     reason: Label | None = None
 
 
+class Recount(Entity):
+    kind: Literal["recount"] = "recount"
+    batch: Id
+    units: Count
+    reason: Label
+
+
 class Note(Entity):
     kind: Literal["approval", "resolved", "closed", "complete", "writeoff_approved"]
     reference: Id
@@ -77,7 +84,7 @@ class Note(Entity):
 
 
 type Detail = Annotated[
-    Opening | Start | Yield | Movement | Sale | Check | Note, Field(discriminator="kind")
+    Opening | Start | Yield | Movement | Sale | Check | Recount | Note, Field(discriminator="kind")
 ]
 
 
@@ -131,6 +138,7 @@ def replay(events: list[Event]) -> Balance:
         "refund": 5,
         "waste": 6,
         "resolved": 7,
+        "recount": 7,
         "closed": 8,
     }
     for event in sorted(
@@ -180,6 +188,13 @@ def replay(events: list[Event]) -> Balance:
                 paid[event.key] = (item.sku, item.units, item.amount)
                 revenue += item.amount
                 sold += item.units
+        elif isinstance(item, Recount):
+            if item.batch not in ledger.lots:
+                raise RuleError("Нет партии для пересчёта")
+            lot = ledger.lots[item.batch]
+            ledger.lots[item.batch] = lot.model_copy(
+                update={"quantity": item.units, "shelf": min(lot.shelf, item.units)}
+            )
         elif isinstance(item, Note):
             if item.kind == "resolved":
                 issues.pop(item.reference, None)

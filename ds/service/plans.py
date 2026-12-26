@@ -78,7 +78,7 @@ def check_feeds(data: Inputs) -> None:
             raise RuleError("Суточные итоги позволяют рассчитать только будущую смену")
         if not data.complete_to or data.as_of - data.complete_to > timedelta(minutes=15):
             raise Conflict("Касса отстаёт более чем на 15 минут. Нужна сверка")
-    if data.balance.conflicts:
+    if data.balance.conflicts or data.unresolved:
         raise Conflict("Разберите расхождения смены")
 
 

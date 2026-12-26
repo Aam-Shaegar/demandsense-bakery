@@ -1,0 +1,197 @@
+from hashlib import sha256
+
+from ds.domain.bakery import Conflict, RuleError
+from ds.domain.events import Balance, Event, Opening, Sale
+from ds.domain.exchange import Catalogue, ExchangeError, Job, Mapping, ReceiptFile
+from ds.domain.planning import Document
+from ds.service.actions import project
+from ds.service.ports import AccountingPort, Context, ObjectStore, Transactions
+from ds.service.snapshots import canonical
+
+
+def archive(ctx: Context, objects: ObjectStore, body: dict) -> tuple[str, str]:
+    raw = canonical(body)
+    digest = sha256(raw).hexdigest()
+    key = f"{ctx.network}/{ctx.store}/imports/{digest}.json"
+    return key, objects.put(key, raw)
+
+
+class CashRegister:
+    def __init__(self, transactions: Transactions, objects: ObjectStore):
+        self.transactions = transactions
+        self.objects = objects
+
+    def execute(self, ctx: Context, shift: str, upload: ReceiptFile) -> dict:
+        ctx.require("integration", "admin")
+        with self.transactions(ctx) as tx:
+            data = tx.inputs(shift, lock=True)
+            if data.balance.closed:
+                raise Conflict("Закрытая смена требует сверки")
+            if (
+                upload.complete_to > ctx.now
+                or not data.shift.start <= upload.complete_to <= data.shift.end
+            ):
+                raise RuleError("Недопустимая отметка полноты кассы")
+            key, digest = archive(ctx, self.objects, upload.model_dump(mode="json"))
+            mapping = {(m.code, m.unit): m for m in tx.exchange.mappings()}
+            unmatched = accepted = 0
+            for line in upload.lines:
+                if not data.shift.contains(line.at):
+                    raise RuleError("Строка не относится к этой смене")
+                if data.store.daily_only != (line.kind == "daily"):
+                    raise RuleError("Формат выгрузки не совпадает с режимом точки")
+                pair = mapping.get((line.code, line.unit))
+                if not pair or pair.sku not in data.cards:
+                    tx.exchange.review(shift, line, "Нужна привязка товара, упаковки или карты")
+                    unmatched += 1
+                    continue
+                old = tx.events.get("pos", line.key, line.revision)
+                if line.kind == "cancel" and (
+                    line.revision < 2 or not tx.events.get("pos", line.key, line.revision - 1)
+                ):
+                    raise RuleError("Отмена требует предыдущую ревизию")
+                sale = Sale(
+                    sku=pair.sku,
+                    units=line.packs * pair.factor,
+                    kind=line.kind,
+                    amount=line.amount,
+                    discount=line.discount,
+                    reserved=line.reserved,
+                    batch=line.batch,
+                    reference=line.reference,
+                )
+                event = Event(
+                    key=line.key,
+                    shift=shift,
+                    source="pos",
+                    at=line.at,
+                    received=ctx.now,
+                    actor=ctx.actor,
+                    revision=line.revision,
+                    detail=sale,
+                )
+                if old and not old.same_operation(event):
+                    raise Conflict("Измените номер ревизии чека")
+                accepted += tx.events.append(event)
+                tx.exchange.review(shift, line, None)
+            balance = project(tx, ctx, shift)
+            tx.exchange.uploaded(
+                shift, key, digest, len(upload.lines), unmatched, upload.complete_to
+            )
+            result = {
+                "accepted": accepted,
+                "unmatched": unmatched,
+                "digest": digest,
+                "sold": balance.sold,
+            }
+            tx.audit("pos", shift, result)
+            tx.commit()
+            return result
+
+    def map(self, ctx: Context, item: Mapping) -> None:
+        ctx.require("admin")
+        with self.transactions(ctx) as tx:
+            if item.sku not in tx.cards(ctx.now):
+                raise RuleError("Сначала утвердите карту изделия")
+            tx.exchange.set_mapping(item)
+            tx.audit("mapping", item.code, item.model_dump())
+            tx.commit()
+
+
+class CatalogueImport:
+    def __init__(self, transactions: Transactions, objects: ObjectStore):
+        self.transactions = transactions
+        self.objects = objects
+
+    def execute(self, ctx: Context, shift: str, upload: Catalogue) -> Balance:
+        ctx.require("admin", "integration")
+        if upload.store != ctx.store:
+            raise RuleError("Данные другой точки")
+        with self.transactions(ctx) as tx:
+            data = tx.inputs(shift, lock=True)
+            if data.balance.closed and (upload.opening or upload.cards or upload.mappings):
+                raise Conflict("Закрытая смена принимает только квитанции")
+            key, digest = archive(ctx, self.objects, upload.model_dump(mode="json"))
+            for card in upload.cards:
+                existing = tx.card_version(card.sku, card.version)
+                draft = card.model_copy(update={"approved": False})
+                if existing and existing != draft:
+                    raise Conflict("Версия карты уже существует")
+                if not existing:
+                    tx.add_card(draft)
+            for pair in upload.mappings:
+                tx.exchange.set_mapping(pair)
+            for lot in upload.opening:
+                tx.events.append(
+                    Event(
+                        shift=shift,
+                        source="erp",
+                        key=sha256(f"{shift}/{lot.batch}".encode()).hexdigest(),
+                        actor=ctx.actor,
+                        at=data.shift.start,
+                        received=ctx.now,
+                        detail=Opening(kind="opening", lot=lot),
+                    )
+                )
+            for confirmation in upload.confirmed:
+                if confirmation.document.shift != shift:
+                    raise RuleError("Квитанция относится к другой смене")
+                tx.exchange.confirm(confirmation)
+            result = project(tx, ctx, shift)
+            tx.exchange.uploaded(shift, key, digest, len(upload.opening), 0, None)
+            tx.audit("erp", shift, {"digest": digest, "linked": len(upload.confirmed)})
+            tx.commit()
+            return result
+
+
+class Jobs:
+    def __init__(self, transactions: Transactions):
+        self.transactions = transactions
+
+    def claim(self, ctx: Context, kind: str) -> Job | None:
+        ctx.require("worker")
+        with self.transactions(ctx) as tx:
+            job = tx.exchange.claim(kind)
+            tx.commit()
+            return job
+
+    def finish(
+        self, ctx: Context, job: Job, receipt: str | None = None, error: str | None = None
+    ) -> None:
+        ctx.require("worker")
+        with self.transactions(ctx) as tx:
+            tx.exchange.finish(job, receipt, error)
+            tx.audit(
+                "failed" if error else "delivered",
+                job.id,
+                {"kind": job.kind, "attempt": job.attempts, "error": error},
+            )
+            tx.commit()
+
+    def retry(self, ctx: Context, key: str) -> None:
+        ctx.require("admin")
+        with self.transactions(ctx) as tx:
+            tx.exchange.retry(key)
+            tx.audit("retry", key, {})
+            tx.commit()
+
+
+class AccountingWorker:
+    def __init__(self, jobs: Jobs, port: AccountingPort):
+        self.jobs = jobs
+        self.port = port
+
+    def deliver(self, ctx: Context) -> bool:
+        job = self.jobs.claim(ctx, "account")
+        if not job:
+            return False
+        doc = Document.model_validate(job.body)
+        try:
+            receipt = self.port.find(doc)
+            if not receipt:
+                receipt = self.port.send(doc)
+        except ExchangeError:
+            self.jobs.finish(ctx, job, error="account_unavailable")
+            raise
+        self.jobs.finish(ctx, job, receipt=receipt)
+        return True

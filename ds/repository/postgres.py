@@ -11,7 +11,8 @@ from psycopg_pool import ConnectionPool
 from ds.domain.bakery import Card, Conflict, Missing, Plan, Shift, Store
 from ds.domain.events import Balance, Event, replay
 from ds.domain.planning import Inputs
-from ds.service.ports import Context, EventRepository, PlanRepository
+from ds.repository.exchange import PgExchange
+from ds.service.ports import Context, EventRepository, ExchangeRepository, PlanRepository
 
 
 class PgEventRepository:
@@ -120,6 +121,7 @@ class PgUnit:
         self.db = db
         self.ctx = ctx
         self.scope = (ctx.network, ctx.store)
+        self.exchange: ExchangeRepository = PgExchange(db, ctx)
         self.events: EventRepository = PgEventRepository(db, self.scope)
         self.plans: PlanRepository = PgPlanRepository(db, ctx)
 
@@ -143,6 +145,13 @@ class PgUnit:
             (*self.scope, shift.id, Jsonb(shift.model_dump(mode="json"))),
         ).fetchone():
             raise Conflict("Смена уже создана")
+
+    def card_version(self, sku: str, revision: int) -> Card | None:
+        row = self.db.execute(
+            "SELECT body FROM cards WHERE network=%s AND store=%s AND sku=%s AND revision=%s",
+            (*self.scope, sku, revision),
+        ).fetchone()
+        return Card.model_validate(row[0]) if row else None
 
     def add_card(self, card: Card) -> None:
         if not self.db.execute(
@@ -187,6 +196,7 @@ class PgUnit:
             generation=row[1],
             revision=row[2],
             complete_to=row[3],
+            unresolved=len(self.exchange.pending(shift)),
             approved=self.plans.get(shift, approved=True),
             cards=self.cards(max(self.ctx.now, value.start)),
             balance=replay(self.events.as_of(shift, self.ctx.now)),
