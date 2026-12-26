@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 from hashlib import sha256
 
 from ds.domain.bakery import RuleError
@@ -31,6 +32,10 @@ class SnapshotBuilder:
                 ),
                 "events": [e.model_dump(mode="json") for e in events],
                 "signals": tx.signals(ctx.now),
+                "history": [
+                    row.model_dump(mode="json")
+                    for row in tx.samples(ctx.now - timedelta(weeks=10), ctx.now)
+                ],
                 "sources": sources,
             }
         )

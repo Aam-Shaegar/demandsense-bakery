@@ -75,6 +75,7 @@ class CloseShift:
                 )
             )
             project(tx, ctx, shift)
+            tx.enqueue("feedback", shift, {"shift": shift})
             tx.audit("close", shift, {"differences": diff, "reason": request.reason})
             tx.commit()
             return {"closed": True, "differences": diff}

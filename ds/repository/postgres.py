@@ -10,6 +10,7 @@ from psycopg_pool import ConnectionPool
 
 from ds.domain.bakery import Card, Conflict, Missing, Plan, Shift, Store
 from ds.domain.events import Balance, Event, replay
+from ds.domain.observations import Sample, Signal
 from ds.domain.planning import Inputs
 from ds.repository.exchange import PgExchange
 from ds.service.ports import Context, EventRepository, ExchangeRepository, PlanRepository
@@ -259,15 +260,71 @@ class PgUnit:
             (*self.scope, self.ctx.actor, self.ctx.now, operation, subject, Jsonb(details)),
         )
 
+    def add_signal(self, item: Signal) -> None:
+        key = f"{item.sku}/{item.at.isoformat()}"
+        body = item.model_dump(mode="json")
+        result = self.db.execute(
+            "INSERT INTO signals VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+            (*self.scope, key, item.issued, item.received, Jsonb(body)),
+        )
+        if not result.rowcount:
+            row = self.db.execute(
+                "SELECT body - 'received' FROM signals WHERE network=%s AND store=%s AND id=%s AND issued=%s",
+                (*self.scope, key, item.issued),
+            ).fetchone()
+            if not row or row[0] != item.model_dump(mode="json", exclude={"received"}):
+                raise Conflict("Этот выпуск уже принят с другими данными")
+
+    def issued(self, start: datetime, stop: datetime) -> list[Signal]:
+        return [
+            Signal.model_validate(body)
+            for (body,) in self.db.execute(
+                """
+            SELECT DISTINCT ON(id) body FROM signals WHERE network=%s AND store=%s
+            AND (body->>'at')::timestamptz>=%s AND (body->>'at')::timestamptz<%s
+            AND received<=(body->>'at')::timestamptz ORDER BY id,issued DESC
+        """,
+                (*self.scope, start, stop),
+            )
+        ]
+
+    def append_samples(self, rows: list[Sample]) -> None:
+        with self.db.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO samples VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                [
+                    (
+                        row.network,
+                        row.store,
+                        row.sku,
+                        row.start,
+                        row.received,
+                        Jsonb(row.model_dump(mode="json")),
+                    )
+                    for row in rows
+                ],
+            )
+
+    def samples(self, start: datetime, cut: datetime) -> list[Sample]:
+        return [
+            Sample.model_validate(body)
+            for (body,) in self.db.execute(
+                """
+             SELECT body FROM samples WHERE network=%s AND store=%s AND starts>=%s AND received<=%s ORDER BY starts,sku
+        """,
+                (*self.scope, start, cut),
+            )
+        ]
+
     def signals(self, at: datetime) -> list[dict]:
         return [
             body
             for (body,) in self.db.execute(
                 """
             SELECT DISTINCT ON(id) body FROM signals WHERE network=%s AND store=%s
-            AND received<=%s AND issued<=%s ORDER BY id,issued DESC
+            AND received<=%s AND issued<=%s AND (body->>'at')::timestamptz BETWEEN %s - interval '1 day' AND %s + interval '2 days' ORDER BY id,issued DESC
         """,
-                (*self.scope, at, at),
+                (*self.scope, at, at, at, at),
             )
         ]
 
