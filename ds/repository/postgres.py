@@ -14,12 +14,14 @@ from ds.domain.observations import Sample, Signal
 from ds.domain.planning import Inputs, SavedForecast
 from ds.repository.exchange import PgExchange
 from ds.repository.metrics import PgMetrics
+from ds.repository.portfolio import PgPortfolio
 from ds.service.ports import (
     Context,
     EventRepository,
     ExchangeRepository,
     Measurements,
     PlanRepository,
+    PortfolioPort,
 )
 
 
@@ -150,6 +152,7 @@ class PgUnit:
         self.db = db
         self.ctx = ctx
         self.scope = (ctx.network, ctx.store)
+        self.portfolio: PortfolioPort = PgPortfolio(db, ctx)
         self.metrics: Measurements = PgMetrics(db, ctx)
         self.exchange: ExchangeRepository = PgExchange(db, ctx)
         self.events: EventRepository = PgEventRepository(db, self.scope)

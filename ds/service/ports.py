@@ -1,11 +1,13 @@
 from contextlib import AbstractContextManager
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
 from ds.domain.bakery import Card, Denied, Entity, Id, Instant, Plan, Shift, Store
+from ds.domain.billing import Charge, Terms
 from ds.domain.events import Balance, Event
 from ds.domain.exchange import Confirmation, Job, Line, Mapping
 from ds.domain.observations import Sample, Signal
+from ds.domain.pilot import Day, Trial
 from ds.domain.planning import (
     Document,
     Forecast,
@@ -75,7 +77,20 @@ class Measurements(Protocol):
     def summary(self) -> dict: ...
 
 
+class PortfolioPort(Protocol):
+    def start(self, trial: Trial) -> None: ...
+    def protocol(self, name: str) -> Trial: ...
+    def finish(self, name: str, rows: tuple[Day, ...], report: dict) -> None: ...
+    def reports(self) -> list[dict]: ...
+    def contract(self, terms: Terms) -> None: ...
+    def terms(self) -> Terms | None: ...
+    def charge(self, key: str) -> Charge | None: ...
+    def save_charge(self, item: Charge) -> bool: ...
+    def charges(self, period: date) -> list[Charge]: ...
+
+
 class UnitOfWork(Protocol):
+    portfolio: PortfolioPort
     metrics: Measurements
     exchange: ExchangeRepository
 

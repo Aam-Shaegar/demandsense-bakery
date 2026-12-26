@@ -32,6 +32,7 @@ from ds.service.forecast import WithSeasonal
 from ds.service.metrics import Monitoring
 from ds.service.observations import Feedback
 from ds.service.plans import ApprovePlan, ReplanShift
+from ds.service.portfolio import Portfolio
 from ds.service.ports import Clock, ForecastPort
 from ds.service.scheduling import Planner
 from ds.service.snapshots import SnapshotBuilder
@@ -66,6 +67,7 @@ def services(
         replan=planning(db, objects, forecast) if forecast else None,
         feedback=Feedback(db),
         metrics=Monitoring(db),
+        portfolio=Portfolio(db, local),
         access=Access(accounts, PgSessions(db.pool), clock, verify_otp, local),
         desk=Desk(db),
         plans=ApprovePlan(db, validator),

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api, field, num, rub, time, message, iso, date } from "./client";
 import {
   ArrowRight,
@@ -12,34 +12,7 @@ import {
 import { Dialog, Empty, Field, Metric, Product, Reasons } from "./ui";
 import type { Card, PanelProps, Total } from "./types";
 
-function useRows<T>(path: string, p: PanelProps) {
-  const [rows, setRows] = useState<T>();
-  const [error, setError] = useState("");
-  const id = p.work.view.data.store.id;
-  useEffect(() => {
-    let live = true;
-    setError("");
-    api<T>(path, id)
-      .then((value) => {
-        if (live) setRows(value);
-      })
-      .catch((e) => {
-        if (live) setError(message(e));
-      });
-    return () => {
-      live = false;
-    };
-  }, [id, path, p.work.synced]);
-  return { rows, error };
-}
-function Wait({ error }: { error: string }) {
-  return (
-    <div className="card empty" role="status">
-      {error || "Загружаем данные…"}
-    </div>
-  );
-}
-
+import { useRows, Wait, MonthPanel, HealthPanel, PilotPanel } from "./reports";
 export function Cards(p: PanelProps) {
   const { rows, error } = useRows<Card[]>("cards", p);
   const [edit, setEdit] = useState<Card | null>();
@@ -756,6 +729,11 @@ export function Network(p: PanelProps) {
           <Empty>За выбранный период нет смен</Empty>
         )}
       </section>
+      <PilotPanel {...p} />
+      <div className="split">
+        <MonthPanel {...p} />
+        <HealthPanel {...p} />
+      </div>
       {p.work.view.totals && (
         <section className="card detail">
           <h2>

@@ -32,6 +32,16 @@ test("План, экраны, планшет без сети и повтор д�
   ]) {
     await page.getByRole("button", { name, exact: true }).click();
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    if (file === "network") {
+      await expect(page.getByText("Пока не расширять пилот")).toBeVisible();
+      await expect(page.getByText("+0,6 п. п.", { exact: true })).toBeVisible();
+      await page.getByText("Доверительные интервалы 95% и группы").click();
+      await expect(
+        page.getByText("Обычный план", { exact: true }),
+      ).toBeVisible();
+      await shot(page, "pilot");
+      await page.getByText("Доверительные интервалы 95% и группы").click();
+    }
     await shot(page, file);
   }
   await page.getByRole("button", { name: "Смена пекаря", exact: true }).click();

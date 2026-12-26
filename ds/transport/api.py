@@ -2,6 +2,7 @@ import csv
 import io
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
@@ -17,9 +18,11 @@ from ds.domain.bakery import (
     Plan,
     Shift,
 )
+from ds.domain.billing import Charge, Terms
 from ds.domain.events import Check, Opening
 from ds.domain.exchange import Catalogue, Mapping, ReceiptFile
 from ds.domain.observations import Signal
+from ds.domain.pilot import Day, Design, Trial
 from ds.service.access import Access
 from ds.service.actions import Action, RecordBatchAction
 from ds.service.closing import CloseRequest, CloseShift, Review
@@ -28,6 +31,7 @@ from ds.service.exchange import CashRegister, CatalogueImport, Jobs
 from ds.service.metrics import Monitoring
 from ds.service.observations import Feedback
 from ds.service.plans import ApprovePlan, ReplanShift
+from ds.service.portfolio import Portfolio
 from ds.service.ports import Context
 from ds.transport.common import guard
 
@@ -45,6 +49,7 @@ class Services:
     jobs: Jobs
     feedback: Feedback
     metrics: Monitoring
+    portfolio: Portfolio
     ready: Callable[[], bool]
     replan: ReplanShift | None = None
 
@@ -250,6 +255,30 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     @app.get("/api/v1/operations")
     def operations(ctx: Ctx):
         return s.metrics.overview(ctx)
+
+    @app.get("/api/v1/pilots")
+    def pilots(ctx: Ctx, user: User):
+        return s.portfolio.reports(ctx, user.stores)
+
+    @app.post("/api/v1/pilots", status_code=201)
+    def start_pilot(ctx: Ctx, user: User, value: Design) -> Trial:
+        return s.portfolio.register(ctx, user.stores, value)
+
+    @app.post("/api/v1/pilots/{id}/results")
+    def pilot_results(id: Id, ctx: Ctx, user: User, rows: tuple[Day, ...]):
+        return s.portfolio.finish(ctx, user.stores, id, rows)
+
+    @app.post("/api/v1/contracts", status_code=204)
+    def set_terms(ctx: Ctx, value: Terms):
+        s.portfolio.contract(ctx, value)
+
+    @app.post("/api/v1/charges")
+    def charge(ctx: Ctx, value: Charge):
+        return s.portfolio.charge(ctx, value)
+
+    @app.get("/api/v1/months/{period}")
+    def monthly(ctx: Ctx, user: User, period: date):
+        return s.portfolio.monthly(ctx, user.stores, period)
 
     @app.get("/api/v1/network")
     def network(user: User):

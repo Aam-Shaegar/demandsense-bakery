@@ -1,9 +1,10 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from ds.domain.access import Account
 from ds.domain.bakery import Card, Load, Oven, Reserve, Shift, Staff, Store
 from ds.domain.events import Event, Sale
 from ds.domain.exchange import Mapping
+from ds.domain.pilot import Day, Design, Trial, analyze, freeze
 from ds.domain.validation import PlanValidator
 from ds.repository.postgres import Postgres
 from ds.service.access import fingerprint
@@ -64,8 +65,74 @@ def products() -> list[Card]:
     return cards
 
 
+def pilot_example() -> tuple[Trial, tuple[Day, ...]]:
+    start = date(2026, 8, 24)
+    history = []
+    clusters = {}
+    for index in range(12):
+        pair = index // 2
+        store = "cohort" + str(index)
+        clusters[store] = "oven" + str(index)
+        for t in range(14):
+            baseline = 500000 + pair * 120000 + (t % 7) * 1500
+            history.append(
+                Day(
+                    store=store,
+                    day=start - timedelta(days=14 - t),
+                    traffic=300 + pair * 100,
+                    margin=baseline + (index % 2) * ((t // 7) * 400 + 100),
+                    produced=300 + pair * 100,
+                    waste=12 + pair,
+                    open_minutes=500,
+                    missing_minutes=20,
+                    overtime=15,
+                    assortment=("croissant", "bun", "bread"),
+                )
+            )
+    trial = freeze(
+        Design(
+            id="pilot-aug",
+            start=start,
+            days=7,
+            seed=731,
+            clusters=clusters,
+            model="archived-1",
+            rules="bakery-v1",
+            useful=13000,
+            daily_cost=13000,
+            key_skus=("croissant",),
+            history=tuple(history),
+        ),
+        True,
+    )
+    measured = []
+    for row in history:
+        if row.day >= start - timedelta(days=7):
+            continue
+        index = int(row.store.removeprefix("cohort"))
+        pair = index // 2
+        extra = trial.group(row.store) == "treatment"
+        margin = (15000, 15000, 15000, 15000, 21000, 27000)[pair] if extra else 0
+        delay = (3, 3, 3, 3, 1, 0)[pair] if extra else 0
+        measured.append(
+            row.model_copy(
+                update={
+                    "day": row.day + timedelta(days=14),
+                    "margin": row.margin + margin + index % 2 * 200,
+                    "missing_minutes": 20 + delay,
+                    "rejected": int(extra and row.day.weekday() == 1),
+                    "waste": row.waste - int(extra),
+                    "overtime": row.overtime + int(extra),
+                }
+            )
+        )
+    return trial, tuple(measured)
+
+
 def seed_demo(db: Postgres) -> None:
     cards = products()
+    trial, measured = pilot_example()
+    report = analyze(trial, measured)
     for i, (code, name) in enumerate(STORES):
 
         def at(minute: int, store: str = code) -> Context:
@@ -106,6 +173,8 @@ def seed_demo(db: Postgres) -> None:
                 tx.add_card(card)
                 tx.exchange.set_mapping(Mapping(code=card.sku, unit="pcs", sku=card.sku, factor=1))
             tx.add_shift(shift)
+            tx.portfolio.start(trial)
+            tx.portfolio.finish(trial.design.id, measured, report)
             tx.commit()
         loads = tuple(
             Load(

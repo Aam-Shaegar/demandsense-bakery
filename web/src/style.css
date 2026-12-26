@@ -1536,3 +1536,42 @@ dialog .line {
   margin-left: 8px;
   vertical-align: middle;
 }
+.studyColumns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+  gap: 16px;
+}
+.study .overline {
+  font-size: 13px;
+  margin: 0 0 7px;
+}
+.outcome {
+  padding: 18px 20px;
+  border-radius: 12px;
+}
+.outcome.pass {
+  color: #145640;
+  background: #e8f4ec;
+}
+.outcome.caution {
+  color: #854813;
+  background: #fff2df;
+}
+.outcome strong {
+  display: inline-block;
+  font-size: 26px;
+  margin: 12px 4px 8px 0;
+  letter-spacing: -0.04em;
+}
+.outcome p {
+  color: inherit;
+  font-size: 14px;
+}
+.study summary {
+  color: var(--green);
+  font-weight: 550;
+  margin-top: 17px;
+}
+.study details p {
+  margin: 12px 0;
+}
