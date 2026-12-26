@@ -19,6 +19,7 @@ from ds.repository.postgres import Postgres
 from ds.resources import UtcClock, local_profile, object_store, secret
 from ds.service.metrics import Monitoring
 from ds.service.ports import Context
+from ds.service.releases import Rollout
 from ds.service.worker import Dispatcher
 
 
@@ -67,6 +68,7 @@ def main() -> None:
             for scope in forecast.credentials
         }
         monitor = Monitoring(db)
+        rollout = Rollout(db, local_profile())
         previous_minute: dict[tuple[str, str], int] = {}
         previous_tick = (
             {scope: int(clock.now().timestamp() // 900) for scope in dispatchers}
@@ -89,6 +91,13 @@ def main() -> None:
                 try:
                     if previous_minute.get(scope) != minute:
                         heartbeat(monitor, ctx, api)
+                        reason = rollout.monitor(ctx)
+                        if reason:
+                            print(
+                                json.dumps(
+                                    {"event": "rollback", "reason": reason, "minute": minute}
+                                )
+                            )
                         previous_minute[scope] = minute
                     if previous_tick.get(scope) != minute // 15:
                         runner.schedule(ctx)

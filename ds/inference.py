@@ -1,13 +1,15 @@
 import json
 import os
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, TypeAdapter
+from botocore.exceptions import BotoCoreError, ClientError
+from pydantic import TypeAdapter
 
 from ds.domain.access import Account
-from ds.domain.bakery import Entity, Id
-from ds.ml.runtime import Regression
+from ds.domain.releases import Bundle, Reference
+from ds.ml.runtime import Regression, verify_probe
 from ds.repository.access import PgSessions
 from ds.repository.postgres import Postgres
 from ds.resources import (
@@ -19,25 +21,30 @@ from ds.resources import (
     secret,
 )
 from ds.service.access import Access
-from ds.service.forecast import Engine, ForecastService
+from ds.service.forecast import Engine, ForecastService, PredictionFailed
 from ds.service.ports import ObjectStore
+from ds.service.releases import Routed
 from ds.transport.forecast import create_forecast_api
-
-
-class Reference(Entity):
-    network: Id
-    key: str
-    sha256: str = Field(pattern="^[0-9a-f]{64}$")
-    version: Id
 
 
 def load_engine(objects: ObjectStore, reference: Reference, local: bool = False) -> Regression:
     if not reference.key.startswith(reference.network + "/registry/") or ".." in reference.key:
         raise ValueError("Проверьте путь комплекта")
-    artifact = json.loads(objects.get(reference.key, reference.sha256))
+    try:
+        artifact = json.loads(objects.get(reference.key, reference.sha256))
+    except (BotoCoreError, ClientError) as exc:
+        raise PredictionFailed("Версия не прочитана из реестра") from exc
     if artifact["version"] != reference.version:
         raise ValueError("Изменилась версия модели")
-    return Regression(artifact, reference.network, local)
+    engine = Regression(artifact, reference.network, local)
+    if isinstance(reference, Bundle) and (
+        not verify_probe(artifact, reference.probe)
+        or artifact["schema"] != reference.features
+        or artifact["lineage"]["data"] != reference.data
+        or artifact["lineage"]["code"] != reference.code
+    ):
+        raise PredictionFailed("Рабочий расчёт расходится с контрольным")
+    return engine
 
 
 def api():
@@ -46,20 +53,12 @@ def api():
     )
     if not all(user.roles == ("forecast",) for user in accounts):
         raise ValueError("Для прогноза нужны отдельные ключи")
-    references = TypeAdapter(list[Reference]).validate_json(
-        Path(os.environ["DS_MODEL_MANIFEST"]).read_bytes()
-    )
+    if not accounts:
+        raise ValueError("Добавьте служебное удостоверение")
     objects = object_store()
-    models: dict[str, Engine] = {
-        ref.network: load_engine(objects, ref, local_profile()) for ref in references
-    }
-    if (
-        not models
-        or len(models) != len(references)
-        or set(models) != {user.network for user in accounts}
-    ):
-        raise ValueError("Сверьте сети моделей и ключей")
     db = Postgres(secret("DS_DATABASE"), "ds_forecast")
+    load = lru_cache(maxsize=12)(lambda reference: load_engine(objects, reference, local_profile()))
+    models: dict[str, Engine] = {user.network: Routed(db, load) for user in accounts}
     access = Access(accounts, PgSessions(db.pool, "ds_forecast"), UtcClock())
 
     @asynccontextmanager

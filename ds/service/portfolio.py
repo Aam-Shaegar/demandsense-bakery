@@ -38,7 +38,7 @@ class Portfolio:
     def register(self, ctx: Context, stores: tuple[str, ...], design: Design) -> Trial:
         ctx.require("director")
         authorize(stores, design)
-        trial = freeze(design)
+        trial = freeze(design, self.local)
         with self.db(ctx) as tx:
             today = tx.store_info().day(ctx.now)
             if today >= design.start or any(row.day > today for row in design.history):

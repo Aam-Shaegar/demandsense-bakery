@@ -34,6 +34,7 @@ from ds.service.observations import Feedback
 from ds.service.plans import ApprovePlan, ReplanShift
 from ds.service.portfolio import Portfolio
 from ds.service.ports import Clock, ForecastPort
+from ds.service.releases import Rollout
 from ds.service.scheduling import Planner
 from ds.service.snapshots import SnapshotBuilder
 from ds.transport.api import Services, create_api
@@ -68,6 +69,7 @@ def services(
         feedback=Feedback(db),
         metrics=Monitoring(db),
         portfolio=Portfolio(db, local),
+        rollout=Rollout(db, local),
         access=Access(accounts, PgSessions(db.pool), clock, verify_otp, local),
         desk=Desk(db),
         plans=ApprovePlan(db, validator),

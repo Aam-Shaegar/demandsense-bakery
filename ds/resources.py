@@ -8,7 +8,6 @@ from psycopg_pool import PoolTimeout
 
 from ds.adapters.objects import S3
 from ds.repository.postgres import Postgres
-from ds.transport.common import error_body
 
 
 class UtcClock:
@@ -47,6 +46,8 @@ def ready_storage(db: Postgres, objects: S3) -> bool:
 
 
 def handle_failures(app) -> None:
+    from ds.transport.common import error_body
+
     for problem in (BotoCoreError, ClientError, Error, PoolTimeout):
         app.add_exception_handler(
             problem,

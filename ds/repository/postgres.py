@@ -15,6 +15,7 @@ from ds.domain.planning import Inputs, SavedForecast
 from ds.repository.exchange import PgExchange
 from ds.repository.metrics import PgMetrics
 from ds.repository.portfolio import PgPortfolio
+from ds.repository.releases import PgReleases
 from ds.service.ports import (
     Context,
     EventRepository,
@@ -22,6 +23,7 @@ from ds.service.ports import (
     Measurements,
     PlanRepository,
     PortfolioPort,
+    ReleasePort,
 )
 
 
@@ -153,6 +155,7 @@ class PgUnit:
         self.ctx = ctx
         self.scope = (ctx.network, ctx.store)
         self.portfolio: PortfolioPort = PgPortfolio(db, ctx)
+        self.releases: ReleasePort = PgReleases(db, ctx)
         self.metrics: Measurements = PgMetrics(db, ctx)
         self.exchange: ExchangeRepository = PgExchange(db, ctx)
         self.events: EventRepository = PgEventRepository(db, self.scope)
@@ -270,6 +273,7 @@ class PgUnit:
             revision=row[2],
             complete_to=row[3],
             cash_paused=row[4],
+            deployment=self.releases.route().generation,
             unresolved=len(self.exchange.pending(shift)),
             approved=self.plans.get(shift, approved=True),
             cards=self.cards(max(self.ctx.now, value.start)),

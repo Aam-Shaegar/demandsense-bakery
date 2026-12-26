@@ -81,7 +81,7 @@ class ForecastService:
         if engine is None:
             raise PredictionFailed("Модель сети недоступна")
         draw = engine.draw(frame, query)
-        result = package(ctx, frame, query, draw, self.objects)
+        result = package(ctx, frame, query, draw, self.objects, draw.version == "season-1")
         with self.db(ctx) as tx:
             current = tx.store_forecast(result, round(1000 * (perf_counter() - started)))
             response = match(current, query)

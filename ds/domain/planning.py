@@ -91,6 +91,7 @@ class Inputs(Entity):
     complete_to: Instant | None
     unresolved: Count = 0
     cash_paused: bool = False
+    deployment: Count = 0
 
     @property
     def fixed(self) -> tuple[Load, ...]:

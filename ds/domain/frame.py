@@ -82,6 +82,7 @@ class Current(Entity):
     balance: Balance
     unresolved: int
     cash_paused: bool = False
+    deployment: int = 0
 
 
 class Frame(Entity):
@@ -140,7 +141,8 @@ def grid(query: ForecastQuery) -> list[tuple[datetime, datetime]]:
     step = timedelta(minutes=query.step_minutes)
     result = []
     while at < query.until:
-        stop = min(at + step, query.until)
+        boundary = at.replace(minute=30 * (at.minute // 30), second=0, microsecond=0)
+        stop = min(boundary + step, query.until)
         result.append((at, stop))
         at = stop
     return result

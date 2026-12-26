@@ -1,12 +1,13 @@
 from datetime import datetime
 from hashlib import sha256
-from math import ceil, isfinite
+from math import ceil, isclose, isfinite
 
 import numpy as np
 
 from ds.domain.bakery import RuleError
 from ds.domain.frame import Frame, grid
 from ds.domain.planning import Draw, ForecastQuery, Paths
+from ds.domain.releases import Probe
 from ds.domain.season import SeasonalIndex
 from ds.ml.features import NUMERIC, SCHEMA, Point, vector
 from ds.ml.negative_binomial import means, quantiles
@@ -57,6 +58,13 @@ def errors(
                     if sku in values:
                         result[sample, pos, t] = values[sku]
     return np.clip(result, 1e-6, 1 - 1e-6)
+
+
+def verify_probe(model: dict, probe: Probe) -> bool:
+    reg = model["regression"]
+    mu = means(reg, np.asarray([probe.x]))
+    q = quantiles(mu, reg["shape"], np.asarray(model["levels"]))
+    return isclose(float(mu[0]), probe.mean, rel_tol=1e-10) and tuple(q.tolist()) == probe.quantiles
 
 
 class Regression:

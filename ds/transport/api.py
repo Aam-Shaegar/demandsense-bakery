@@ -23,6 +23,7 @@ from ds.domain.events import Check, Opening
 from ds.domain.exchange import Catalogue, Mapping, ReceiptFile
 from ds.domain.observations import Signal
 from ds.domain.pilot import Day, Design, Trial
+from ds.domain.releases import Deployment
 from ds.service.access import Access
 from ds.service.actions import Action, RecordBatchAction
 from ds.service.closing import CloseRequest, CloseShift, Review
@@ -33,6 +34,7 @@ from ds.service.observations import Feedback
 from ds.service.plans import ApprovePlan, ReplanShift
 from ds.service.portfolio import Portfolio
 from ds.service.ports import Context
+from ds.service.releases import Rollout
 from ds.transport.common import guard
 
 
@@ -50,6 +52,7 @@ class Services:
     feedback: Feedback
     metrics: Monitoring
     portfolio: Portfolio
+    rollout: Rollout
     ready: Callable[[], bool]
     replan: ReplanShift | None = None
 
@@ -62,6 +65,11 @@ class Login(Entity):
 class Draft(Entity):
     loads: tuple[Load, ...] = Field(max_length=250)
     reason: Label
+
+
+class PilotRequest(Entity):
+    experiment: Id
+    coordinator: Id
 
 
 class Reason(Entity):
@@ -255,6 +263,31 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     @app.get("/api/v1/operations")
     def operations(ctx: Ctx):
         return s.metrics.overview(ctx)
+
+    @app.get("/api/v1/models")
+    def models(ctx: Ctx):
+        return s.rollout.overview(ctx)
+
+    @app.post("/api/v1/models/{version}/shadow")
+    def shadow(version: Id, ctx: Ctx, revision: Version) -> Deployment:
+        return s.rollout.assign(ctx, version, revision)
+
+    @app.post("/api/v1/models/{version}/pilot")
+    def pilot(
+        version: Id, value: PilotRequest, ctx: Ctx, user: User, revision: Version
+    ) -> Deployment:
+        control = s.access.context(user, value.coordinator)
+        return s.rollout.assign(ctx, version, revision, control, value.experiment)
+
+    @app.post("/api/v1/models/finalize")
+    def finalize(
+        coordinator: Id, ctx: Ctx, user: User, revision: Version, experiment: Id | None = None
+    ) -> Deployment:
+        return s.rollout.finalize(ctx, revision, s.access.context(user, coordinator), experiment)
+
+    @app.post("/api/v1/models/rollback")
+    def rollback(ctx: Ctx, value: Reason, revision: Version) -> Deployment:
+        return s.rollout.rollback(ctx, revision, value.reason)
 
     @app.get("/api/v1/pilots")
     def pilots(ctx: Ctx, user: User):
