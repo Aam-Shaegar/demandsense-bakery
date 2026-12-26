@@ -50,7 +50,9 @@ class PlanService:
 
 
 class ApprovePlan(PlanService):
-    def execute(self, ctx: Context, shift: str, previous: int) -> Plan:
+    def execute(
+        self, ctx: Context, shift: str, previous: int, reviewed_substitution: bool = False
+    ) -> Plan:
         ctx.require("manager")
         with self.transactions(ctx) as tx:
             data = tx.inputs(shift, lock=True)
@@ -62,6 +64,9 @@ class ApprovePlan(PlanService):
                 raise Conflict("Редакция изменилась. Сравните изменения перед утверждением")
             if draft.generation is not None and draft.generation != data.generation:
                 raise Conflict("Факты изменились после расчёта. Обновите черновик")
+            needs_review = bool(draft.advice.get("manager_review"))
+            if needs_review and not reviewed_substitution:
+                raise RuleError("Сравните выпуск без замен и при замещении 30%")
             self.validator.check(data, draft)
             plan = draft.model_copy(update={"revision": previous + 1, "state": "approved"})
             tx.plans.save_if_current(plan, previous)
@@ -76,7 +81,14 @@ class ApprovePlan(PlanService):
                     detail=Note(kind="approval", reference=str(plan.revision)),
                 )
             )
-            tx.audit("approve", shift, {"revision": plan.revision})
+            tx.audit(
+                "approve",
+                shift,
+                {
+                    "revision": plan.revision,
+                    "substitution_review": needs_review and reviewed_substitution,
+                },
+            )
             tx.commit()
             return plan
 

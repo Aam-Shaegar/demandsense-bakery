@@ -15,6 +15,23 @@ test("План, экраны, планшет без сети и повтор д�
   await expect(page.getByRole("heading", { name: "План дня" })).toBeVisible();
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await page.evaluate(() => document.fonts.ready.then(() => true));
+  const track = page.locator(".track").first();
+  const boundary = await page.locator(".axis > span").boundingBox();
+  const range = await page.locator(".timeline .bar").evaluateAll((nodes) =>
+    nodes.map((el) => {
+      const r = el.getBoundingClientRect();
+      return [r.left, r.right];
+    }),
+  );
+  const edge = boundary.x + boundary.width;
+  expect(range.filter(([l, r]) => l < edge - 1 && r > edge)).toHaveLength(0);
+  expect(await track.count()).toBe(1);
+  const right = await page.locator(".schedule .scroll").boundingBox();
+  expect(
+    range.filter(
+      ([l, r]) => l < right.x + right.width && r > right.x + right.width + 1,
+    ),
+  ).toHaveLength(0);
   await shot(page, "plan");
   await page.getByRole("button", { name: "Список", exact: true }).click();
   await expect(page.getByRole("table").first()).toBeVisible();

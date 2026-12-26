@@ -638,6 +638,15 @@ article {
   line-height: 1.5;
   color: inherit;
 }
+.bar strong {
+  white-space: normal;
+  line-height: 1.18;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
 .bar small {
   font-size: 12px;
   opacity: 0.82;
@@ -648,6 +657,22 @@ article {
   vertical-align: -2px;
   color: inherit;
   margin: 0 3px 0 0;
+}
+.option-breakdown {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  font-size: 13px;
+}
+.option-breakdown strong {
+  display: block;
+  margin-bottom: 4px;
+}
+.options td,
+.options th {
+  padding: 10px 5px;
+}
+.options {
+  min-width: 290px;
 }
 .bar[draggable="true"] {
   cursor: grab;

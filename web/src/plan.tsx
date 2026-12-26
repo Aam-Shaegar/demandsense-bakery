@@ -39,6 +39,12 @@ import {
 } from "./ui";
 import type { Load, PanelProps, Plan, Shift, Store, View } from "./types";
 
+const plural = new Intl.PluralRules("ru-RU");
+function quantity(n: number, one: string, few: string, many: string) {
+  const count = plural.select(n);
+  return n + " " + (count === "one" ? one : count === "few" ? few : many);
+}
+
 function startChoices(shift: Shift, tz: string) {
   const values = [];
   for (let ms = date(shift.start); ms < date(shift.end); ms += 300000)
@@ -234,14 +240,27 @@ export function PlanDay(p: PanelProps) {
   const scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = scroll.current;
-    if (el && item)
-      el.scrollLeft = Math.max(
-        0,
-        (((Math.floor((date(item.start) - first) / 3600000) - 1) * 3600000) /
-          width) *
-          (el.scrollWidth - (el.clientWidth < 540 ? 88 : 125)),
-      );
-  }, [mode, plan?.revision]);
+    if (!el || !item) return;
+    const track = el.querySelector(".track");
+    if (!track) return;
+    const px = track.clientWidth / width;
+    const visible =
+      el.clientWidth - (el.querySelector(".axis > span")?.clientWidth ?? 125);
+    const desired = date(item.start) - first;
+    const room = Math.max(0, Math.min(60 * 60000, (visible - 155) / px));
+    let offset = Math.max(desired - room, 0);
+    for (const load of loads.slice().reverse()) {
+      const at = date(load.start) - first;
+      if (
+        at < offset &&
+        at + load.card.bake * 60000 > offset &&
+        (desired - at) * px < visible - 160
+      ) {
+        offset = Math.max(at, 0);
+      }
+    }
+    el.scrollLeft = Math.round(offset * px);
+  }, [mode, plan?.revision, shift.id, store.id]);
   const begin = (v: string) => ((date(v) - first) / width) * 100 + "%";
   const ticks = Array.from(
     { length: Math.ceil(zoom / 60) },
@@ -283,7 +302,9 @@ export function PlanDay(p: PanelProps) {
               : path + "/draft",
             store.id,
             "POST",
-            value,
+            action === "approve" && plan?.advice.manager_review
+              ? { reviewed_substitution: reviewed === plan.revision }
+              : value,
             data.revision,
           );
         } catch (e) {
@@ -391,8 +412,7 @@ export function PlanDay(p: PanelProps) {
       )}
       {forecast?.source === "seasonal" && !plan?.advice.warning && (
         <div className="notice">
-          Прогнозный сервис недоступен. Использована сезонная медиана по
-          интервалам наличия.
+          Использована сезонная медиана по интервалам наличия.
         </div>
       )}
       {plan?.advice.warning && (
@@ -410,7 +430,9 @@ export function PlanDay(p: PanelProps) {
         <Metric
           name="План выпуска"
           value={loads.reduce((s, l) => s + l.trays * l.card.tray, 0) + " шт."}
-          detail={loads.length + " партий по графику"}
+          detail={
+            quantity(loads.length, "партия", "партии", "партий") + " по графику"
+          }
         />
         <Metric
           name="Выпущено"
@@ -458,7 +480,7 @@ export function PlanDay(p: PanelProps) {
           <div className="scroll" ref={scroll}>
             <div
               className="timeline"
-              style={{ minWidth: Math.max(630, zoom * 5.85 + 125) }}
+              style={{ minWidth: Math.max(630, zoom * 5.12 + 125) }}
             >
               <div className="axis">
                 <span>Печь</span>
@@ -476,7 +498,14 @@ export function PlanDay(p: PanelProps) {
                     <Flame size={18} />
                     <strong>{oven.name}</strong>
                     <small>
-                      {oven.available ? oven.trays + " противня" : "Недоступна"}
+                      {oven.available
+                        ? quantity(
+                            oven.trays,
+                            "противень",
+                            "противня",
+                            "противней",
+                          )
+                        : "Недоступна"}
                     </small>
                   </div>
                   <div
@@ -698,12 +727,12 @@ export function PlanDay(p: PanelProps) {
           {forecast ? (
             <>
               <p>
-                {plan?.model} ·{" "}
+                {item?.card.name ?? "Смена"} ·{" "}
                 {forecast.source === "seasonal"
                   ? "Сезонная оценка"
                   : "До закрытия"}
               </p>
-              {estimate && (
+              {estimate && estimate.status === "ok" && (
                 <div className="forecast">
                   {[estimate.p10, estimate.p50, estimate.p90].map((v, i) => (
                     <div key={i}>
@@ -713,9 +742,21 @@ export function PlanDay(p: PanelProps) {
                   ))}
                 </div>
               )}
+              {estimate?.status === "ok" && (
+                <p>
+                  Риск нехватки текущего остатка ·{" "}
+                  {(estimate.deficit * 100).toLocaleString("ru-RU", {
+                    maximumFractionDigits: 1,
+                  })}
+                  %
+                </p>
+              )}
+              {estimate?.status === "insufficient_data" && (
+                <p>Нужна ручная оценка для этой позиции.</p>
+              )}
               {difference != null && (
                 <div className="row">
-                  <span>Ожидаемая прибавка к марже</span>
+                  <span>Прибавка к марже по плану</span>
                   <strong>{rub(difference)}</strong>
                 </div>
               )}
@@ -842,14 +883,28 @@ export function PlanDay(p: PanelProps) {
           <p>
             Редакция {plan.revision} · {plan.reason}
           </p>
-          {loads.map((l) => (
-            <div className="line" key={l.id}>
-              <span>
-                {l.card.name} · {l.trays * l.card.tray} шт.
-              </span>
-              <b>{time(l.start, tz)}</b>
+          {difference != null && (
+            <div className="line">
+              <strong>Ожидаемая прибавка к марже</strong>
+              <strong>{rub(difference)}</strong>
             </div>
-          ))}
+          )}
+          {loads
+            .filter((l) => !balance.batches[l.id])
+            .map((l) => (
+              <div className="line" key={l.id}>
+                <span>
+                  {l.card.name} · {l.trays * l.card.tray} шт.
+                </span>
+                <b>{time(l.start, tz)}</b>
+              </div>
+            ))}
+          {loads.length > pending.length && (
+            <small>
+              Уже начато · {loads.length - pending.length}. Эти партии
+              сохранены.
+            </small>
+          )}
           {approved?.loads
             .filter((l) => !loads.some((v) => v.id === l.id))
             .map((l) => (
@@ -892,33 +947,80 @@ export function PlanDay(p: PanelProps) {
           {candidates.length > 0 && (
             <>
               <h3>Варианты выпуска</h3>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Допечь</th>
-                    <th>Ожид. продажи</th>
-                    <th>Прибавка</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {candidates.map((o, i) => (
-                    <tr
-                      key={i}
-                      className={o.selected ? "selected-option" : undefined}
-                    >
-                      <td>
-                        {o.units} шт.
-                        {o.selected && (
-                          <Check size={16} aria-label="Рекомендовано" />
-                        )}
-                      </td>
-                      <td>{o.expected_sales.toLocaleString("ru-RU")}</td>
-                      <td>{rub(o.margin)}</td>
+              <div className="scroll">
+                <table className="options">
+                  <thead>
+                    <tr>
+                      <th>Допечь</th>
+                      <th>Ожид. продажи</th>
+                      <th>Прибавка</th>
                     </tr>
+                  </thead>
+                  <tbody>
+                    {candidates.map((o, i) => (
+                      <tr
+                        key={i}
+                        className={o.selected ? "selected-option" : undefined}
+                      >
+                        <td>
+                          {o.units} шт.
+                          {o.selected && (
+                            <Check size={16} aria-label="Рекомендовано" />
+                          )}
+                        </td>
+                        <td>{o.expected_sales.toLocaleString("ru-RU")}</td>
+                        <td>{rub(o.margin)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {candidates.length > 1 && (
+                <details>
+                  <summary>Состав вариантов и списания</summary>
+                  {candidates.map((o, i) => (
+                    <div className="option-breakdown" key={i}>
+                      <strong>
+                        {i + 1}. {o.units} шт. · {rub(o.margin)}{" "}
+                        {o.selected ? " · Выбран" : ""}
+                      </strong>
+                      {o.loads?.map((row, idx) => (
+                        <div key={idx}>
+                          {time(row.at, tz)} · {cards[row.sku]?.name ?? row.sku}{" "}
+                          · {row.trays} × {cards[row.sku]?.tray ?? "?"} ·{" "}
+                          {shift.ovens.find((v) => v.id === row.oven)?.name}
+                        </div>
+                      ))}
+                      {o.waste != null && (
+                        <small>
+                          Ожидается к списанию ·{" "}
+                          {o.waste.toLocaleString("ru-RU")} шт.
+                        </small>
+                      )}
+                    </div>
                   ))}
-                </tbody>
-              </table>
+                </details>
+              )}
             </>
+          )}
+          {plan.advice.costs && (
+            <details>
+              <summary>Затраты выбранного плана</summary>
+              {(
+                [
+                  ["Дополнительный выпуск", plan.advice.costs.production],
+                  ["Запуск печей", plan.advice.costs.startup],
+                  ["Сверхурочная работа", plan.advice.costs.overtime],
+                  ["Изменение графика", plan.advice.costs.change],
+                  ["Ожидаемая утилизация", plan.advice.expected_disposal ?? 0],
+                ] as const
+              ).map(([name, value]) => (
+                <div className="line" key={name}>
+                  <span>{name}</span>
+                  <b>{rub(value)}</b>
+                </div>
+              ))}
+            </details>
           )}
           {forecast && (
             <p>

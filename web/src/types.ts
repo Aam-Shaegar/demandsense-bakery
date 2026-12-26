@@ -75,8 +75,17 @@ export type Plan = {
     manager_review?: boolean;
     margin?: number;
     warning?: string;
+    costs?: {
+      production: number;
+      startup: number;
+      overtime: number;
+      change: number;
+    };
+    expected_disposal?: number;
+    expected_waste?: number;
     forecast?: {
       source: string;
+      fallback?: boolean;
       items: {
         sku_id: string;
         p10: number;

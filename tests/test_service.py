@@ -55,3 +55,15 @@ def test_freshness_boundary():
     with pytest.raises(RuleError):
         check_feeds(inputs().model_copy(update={"store": daily}))
     check_feeds(inputs().model_copy(update={"store": daily, "as_of": NOW - timedelta(days=1)}))
+
+
+def test_review_changes_when_substitution_is_uncertain():
+    db = Memory(context(), inputs())
+    commands = ApprovePlan(db, Mock())
+    original = commands.draft(context(), "day", 0, (LOAD,), "Модель")
+    db.plans.history[-1] = original.model_copy(update={"advice": {"manager_review": True}})
+    with pytest.raises(RuleError, match="Сравните"):
+        commands.execute(context(), "day", 1)
+    assert db.plans.get("day").state == "draft"
+    issued = commands.execute(context(), "day", 1, True)
+    assert issued.state == "approved" and db.log[-1][2]["substitution_review"]

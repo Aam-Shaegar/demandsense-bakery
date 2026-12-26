@@ -49,6 +49,7 @@ class Forecast(Entity):
     scenario_id: Id
     items: tuple[Quantiles, ...]
     source: Literal["model", "seasonal", "control"] = "model"
+    fallback: bool = False
 
 
 class SavedForecast(Entity):

@@ -109,4 +109,4 @@ class WithSeasonal:
                     "Сервис прогноза недоступен. Нет сезонной истории. Откройте ручной план"
                 ) from None
             saved = package(ctx, frame, query, draw, self.objects, True)
-            return saved.response, draw.paths
+            return saved.response.model_copy(update={"fallback": True}), draw.paths

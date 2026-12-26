@@ -154,7 +154,7 @@ class Alternative:
     def key(self) -> tuple:
         return tuple(sorted(signature(i) for i in self.loads))
 
-    def brief(self, reference: Score) -> dict:
+    def brief(self, reference: Score, data: Inputs) -> dict:
         return {
             "units": self.units,
             "expected_sales": round(self.score.sales, 2),
@@ -168,6 +168,7 @@ class Alternative:
                     "trays": load.trays,
                 }
                 for load in self.loads
+                if load.id not in data.balance.batches
             ],
         }
 
@@ -281,7 +282,7 @@ class Planner:
                 if (v := self.acceptable(run, option.loads, usable, transitions))
             ]
             leader = best(trials) if trials else None
-            analysis[label] = leader.brief(base) if leader else None
+            analysis[label] = leader.brief(base, run.data) if leader else None
             choices.append(leader.key if leader else None)
         return {
             "substitution": analysis,
@@ -320,7 +321,11 @@ class Planner:
         leader = best(options)
         alerts = []
         if run.forecast.source == "seasonal":
-            alerts.append("Сервис прогноза недоступен. Использована сезонная медиана.")
+            alerts.append(
+                "Сервис прогноза недоступен. Использована сезонная медиана."
+                if run.forecast.fallback
+                else "Для этой точки действует сезонная медиана."
+            )
         excluded = sorted(set(run.query.sku_ids) - usable)
         if excluded:
             alerts.append(
@@ -345,7 +350,7 @@ class Planner:
             "excluded": excluded,
             "warning": " ".join(alerts),
             "alternatives": [
-                o.brief(reference) | {"selected": o.key == leader.key} for o in ranked
+                o.brief(reference, run.data) | {"selected": o.key == leader.key} for o in ranked
             ],
             "costs": vars(leader.score.costs),
             "expected_disposal": round(leader.score.disposal),

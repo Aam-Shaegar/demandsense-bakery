@@ -62,6 +62,10 @@ class Login(Entity):
     code: SecretStr = SecretStr("")
 
 
+class Approval(Entity):
+    reviewed_substitution: bool = Field(strict=True)
+
+
 class Draft(Entity):
     loads: tuple[Load, ...] = Field(max_length=250)
     reason: Label
@@ -183,8 +187,10 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
         return s.plans.draft(ctx, id, previous, value.loads, value.reason)
 
     @app.post("/api/v1/plans/{id}/approve")
-    def approve(id: Id, ctx: Ctx, previous: Version) -> Plan:
-        return s.plans.execute(ctx, id, previous)
+    def approve(id: Id, ctx: Ctx, previous: Version, confirmation: Approval | None = None) -> Plan:
+        return s.plans.execute(
+            ctx, id, previous, confirmation.reviewed_substitution if confirmation else False
+        )
 
     if s.replan:
         replan = s.replan

@@ -26,6 +26,7 @@ test("Рабочая сборка и назначение учебной вер�
   expect(draft.advice.forecast.source).toBe("model");
   expect(draft.advice.forecast.items.length).toBe(4);
   await expect(page.getByText("Черновик · v" + draft.revision)).toBeVisible();
+  await page.getByRole("button", { name: "Закрыть сообщение" }).click();
   await page.screenshot({ path: folder + "/stack.png", fullPage: true });
   await page.getByRole("button", { name: "Утвердить", exact: true }).click();
   await expect(

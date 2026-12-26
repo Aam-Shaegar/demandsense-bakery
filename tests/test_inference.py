@@ -185,7 +185,9 @@ def test_ds07(pg, objects, database, candidate):
             fallback, paths = pipeline.predict(
                 ctx, query.model_copy(update={"request_id": "after-stop"})
             )
-            assert fallback.source == "seasonal" and fallback.items[0].p50 == 20
+            assert (
+                fallback.source == "seasonal" and fallback.fallback and fallback.items[0].p50 == 20
+            )
             assert fallback.items[1].status == "insufficient_data"
             assert "new" not in paths.paths[0]
             with pytest.raises(RuleError, match="ручной"):
