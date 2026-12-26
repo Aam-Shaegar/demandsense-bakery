@@ -22,7 +22,7 @@ from ds.ml.negative_binomial import means, quantiles
 from ds.ml.runtime import Regression, verify_probe
 from ds.ml.train import Source, code_version, encode, fixture, train
 from ds.repository.postgres import Postgres
-from ds.resources import UtcClock, local_profile, object_store, secret
+from ds.resources import UtcClock, connection, local_profile, object_store
 from ds.service.ports import Context, ObjectStore, Transactions
 
 
@@ -161,6 +161,17 @@ def publish(
         if not local:
             raise ValueError("Синтетика доступна только в учебном окружении")
         rows, source = fixture()
+        current_code = code_version()
+        for store in sorted({r.store for r in rows}):
+            with db(location(source.network, store, now)) as tx:
+                if not any(
+                    item.code == current_code and item.synthetic and item.through == source.end
+                    for item in tx.releases.versions()
+                ):
+                    break
+        else:
+            print(json.dumps({"event": "already_registered", "synthetic": True}))
+            return
     else:
         inputs = collect(db, now, job)
         if inputs is None:
@@ -203,7 +214,7 @@ def main() -> None:
         if not items or len({j.network for j in items}) != len(items):
             parser.error("Задайте по одному заданию для каждой сети")
         jobs.extend(items)
-    db = Postgres(secret("DS_DATABASE"), "ds_training")
+    db = Postgres(connection(), "ds_training")
     try:
         objects = object_store()
         clock = UtcClock()

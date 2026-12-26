@@ -35,3 +35,20 @@ archive:
 	mkdir -p artifacts
 	git archive --format zip HEAD -o artifacts/source.zip
 	python tools/guard.py artifacts/source.zip
+
+.PHONY: demo new-demo stop status
+demo:
+	python3 -m tools.demo start
+
+new-demo:
+	python3 -m tools.demo fresh
+
+stop:
+	python3 -m tools.demo stop
+
+status:
+	python3 -m tools.demo status
+
+.PHONY: demo-check
+demo-check:
+	DS_STACK=1 DS_URL=http://127.0.0.1:$${DS_WEB_PORT:-18731} DS_PREVIEW="$(CURDIR)/artifacts/preview" npm --prefix web test

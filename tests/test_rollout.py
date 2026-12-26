@@ -7,10 +7,9 @@ import pytest
 
 from ds.adapters.forecast import ForecastHttp
 from ds.bootstrap import services
-from ds.demo import ANCHOR, accounts, pilot_example, seed_demo
+from ds.demo import ANCHOR, accounts, seed_demo, trial_for_candidate
 from ds.domain.bakery import Conflict, RuleError
 from ds.domain.frame import grid
-from ds.domain.pilot import freeze
 from ds.domain.releases import Deployment, deterioration
 from ds.inference import load_engine
 from ds.ml.train import code_version, fixture, train
@@ -33,27 +32,6 @@ def point(store="s7"):
     return Context(
         network="training", store=store, actor="operator", roles=accounts()[0].roles, now=ANCHOR
     )
-
-
-def trial_for_candidate(version):
-    trial, _ = pilot_example()
-    assignments = {}
-    for previous in trial.design.clusters:
-        name = trial.group(previous)
-        key = "s7" if name == "treatment" else "s8"
-        assignments[previous] = key if key not in assignments.values() else previous
-    design = trial.design.model_copy(
-        update={
-            "start": ANCHOR.date(),
-            "id": "fall",
-            "model": version,
-            "clusters": {assignments[k]: v for k, v in trial.design.clusters.items()},
-            "history": tuple(
-                r.model_copy(update={"store": assignments[r.store]}) for r in trial.design.history
-            ),
-        }
-    )
-    return freeze(design, True)
 
 
 def server(db, objects, engine, stores, stack):

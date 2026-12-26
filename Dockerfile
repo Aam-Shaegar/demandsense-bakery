@@ -36,7 +36,35 @@ EXPOSE 8100
 CMD ["uvicorn","ds.inference:api","--factory","--host","0.0.0.0","--port","8100","--no-access-log","--no-proxy-headers"]
 FROM dependencies AS app-deps
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --extra http --extra app --no-install-project
+FROM python AS api
+COPY --from=app-deps /app/.venv .venv
+COPY ds/domain ds/domain
+COPY ds/repository ds/repository
+COPY ds/service ds/service
+COPY ds/transport ds/transport
+COPY ds/adapters ds/adapters
+COPY ds/bootstrap.py ds/resources.py ds/worker.py ds/
+USER 10001:10001
+EXPOSE 8000
+CMD ["uvicorn","ds.bootstrap:api","--factory","--host","0.0.0.0","--port","8000","--no-access-log","--no-proxy-headers"]
+FROM api AS lab
+COPY migrations migrations
+COPY ds/demo.py ds/demo_users.py ds/lab.py ds/
+COPY ds/ml/synthetic.py ds/ml/
+ENTRYPOINT ["python","-m","ds.lab"]
 FROM node:26.3.1-slim AS web-deps
 WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-fund --no-audit --ignore-scripts
+FROM web-deps AS frontend
+COPY web/index.html web/tsconfig.json web/*.mjs ./
+COPY web/public public
+COPY web/src src
+COPY web/tests tests
+RUN npm run check && npm run build
+FROM nginx:1.30.0-alpine AS web
+COPY deploy/nginx.conf /etc/nginx/nginx.conf
+COPY --from=frontend /app/web/dist /srv/desk
+USER 101:101
+EXPOSE 8080
+ENTRYPOINT ["nginx","-g","daemon off;"]

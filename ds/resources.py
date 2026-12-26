@@ -4,6 +4,7 @@ from pathlib import Path
 
 from botocore.exceptions import BotoCoreError, ClientError
 from psycopg import Error
+from psycopg.conninfo import conninfo_to_dict
 from psycopg_pool import PoolTimeout
 
 from ds.adapters.objects import S3
@@ -29,6 +30,13 @@ def local_profile() -> bool:
 def secret(name: str) -> str:
     location = os.environ.get(name + "_FILE")
     return Path(location).read_text().strip() if location else os.environ[name]
+
+
+def connection() -> str:
+    value = secret("DS_DATABASE")
+    if not local_profile() and conninfo_to_dict(value).get("sslmode") != "verify-full":
+        raise ValueError("Подтвердите сертификат сервера PostgreSQL через sslmode=verify-full")
+    return value
 
 
 def object_store() -> S3:

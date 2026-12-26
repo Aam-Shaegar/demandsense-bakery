@@ -1,0 +1,139 @@
+x-runtime: &runtime
+  init: true
+  read_only: true
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+x-env: &env
+  DS_PROFILE: development
+  DS_TRAINING_EPOCH: ${DS_TRAINING_EPOCH:?}
+  DS_S3_ENDPOINT: http://objects:8333
+  S3_BUCKET: bakery-demo
+  AWS_SHARED_CREDENTIALS_FILE: /run/secrets/aws
+  AWS_EC2_METADATA_DISABLED: "true"
+x-app: &app
+  <<: *env
+  DS_DATABASE_FILE: /run/secrets/app
+  DS_ML_KEYS: /run/secrets/keys
+  DS_ML_URL: http://forecast:8100
+x-ready: &ready
+  interval: 3s
+  timeout: 7s
+  retries: 20
+  start_period: 5s
+services:
+  db:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_DB: bakery
+      POSTGRES_PASSWORD_FILE: /run/secrets/owner_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes: [database:/var/lib/postgresql]
+    secrets: [owner_password]
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "bakery"]
+  objects:
+    image: chrislusf/seaweedfs:4.48
+    command: ["mini", "-dir=/data"]
+    env_file: ["${DS_LOCAL_DIR:?}/storage.env"]
+    volumes: [blobs:/data]
+  prepare:
+    <<: *runtime
+    image: demandsense/lab:dev
+    build: {context: .., target: lab}
+    command: ["provision"]
+    depends_on:
+      db: {condition: service_healthy}
+      objects: {condition: service_started}
+    environment:
+      <<: *env
+      DS_OWNER_FILE: /run/secrets/owner
+      DS_DATABASE_FILE: /run/secrets/app
+    secrets: [owner, app, forecast, training, aws]
+  learn:
+    <<: *runtime
+    image: demandsense/training:dev
+    build: {context: .., target: training}
+    entrypoint: ["python", "-m", "ds.trainer"]
+    command: ["--synthetic"]
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+    environment:
+      <<: *env
+      DS_DATABASE_FILE: /run/secrets/training
+    secrets: [training, aws]
+  forecast:
+    <<: *runtime
+    image: demandsense/forecast:dev
+    build: {context: .., target: forecast}
+    depends_on:
+      learn: {condition: service_completed_successfully}
+    environment:
+      <<: *env
+      DS_DATABASE_FILE: /run/secrets/forecast
+      DS_ML_ACCOUNTS: /run/secrets/machines
+    secrets: [forecast, machines, aws]
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health/ready',timeout=4)"]
+  assign:
+    <<: *runtime
+    image: demandsense/lab:dev
+    command: ["activate"]
+    depends_on:
+      forecast: {condition: service_healthy}
+    environment:
+      <<: *app
+    secrets: [app, keys, aws]
+  api:
+    <<: *runtime
+    image: demandsense/api:dev
+    build: {context: .., target: api}
+    depends_on:
+      assign: {condition: service_completed_successfully}
+    environment:
+      <<: *app
+      DS_ACCOUNTS: /run/secrets/users
+    secrets: [app, users, keys, aws]
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready',timeout=4)"]
+  worker:
+    <<: *runtime
+    image: demandsense/api:dev
+    command: ["python", "-m", "ds.worker"]
+    depends_on:
+      api: {condition: service_healthy}
+    environment:
+      <<: *app
+      DS_API_URL: http://api:8000
+    secrets: [app, keys, aws]
+  web:
+    <<: *runtime
+    image: demandsense/web:dev
+    build: {context: .., target: web}
+    depends_on:
+      api: {condition: service_healthy}
+    networks: [default, edge]
+    ports: ["127.0.0.1:${DS_WEB_PORT:-18731}:8080"]
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health/ready"]
+networks:
+  edge:
+  default:
+    internal: true
+volumes:
+  database:
+  blobs:
+secrets:
+  owner_password: {file: "${DS_LOCAL_DIR:?}/owner_password"}
+  owner: {file: "${DS_LOCAL_DIR:?}/owner"}
+  app: {file: "${DS_LOCAL_DIR:?}/app"}
+  forecast: {file: "${DS_LOCAL_DIR:?}/forecast"}
+  training: {file: "${DS_LOCAL_DIR:?}/training"}
+  aws: {file: "${DS_LOCAL_DIR:?}/aws"}
+  users: {file: "${DS_LOCAL_DIR:?}/users"}
+  keys: {file: "${DS_LOCAL_DIR:?}/keys"}
+  machines: {file: "${DS_LOCAL_DIR:?}/machines"}

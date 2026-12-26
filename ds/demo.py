@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
 
+from ds.demo_users import STORES, identities
 from ds.domain.access import Account
 from ds.domain.bakery import Card, Load, Oven, Reserve, Shift, Staff, Store
 from ds.domain.events import Event, Sale
@@ -7,32 +8,15 @@ from ds.domain.exchange import Mapping
 from ds.domain.pilot import Day, Design, Trial, analyze, freeze
 from ds.domain.validation import PlanValidator
 from ds.repository.postgres import Postgres
-from ds.service.access import fingerprint
 from ds.service.actions import Action, RecordBatchAction, project
 from ds.service.plans import ApprovePlan
 from ds.service.ports import Context
 
 ANCHOR = datetime(2026, 9, 10, 13, tzinfo=UTC)
-STORES = (("s7", "Пекарня на Лесной"), ("s8", "У парка"), ("s9", "На набережной"))
 
 
 def accounts() -> list[Account]:
-    return [
-        Account(
-            network="training",
-            stores=tuple(s[0] for s in STORES),
-            actor="operator",
-            roles=("director", "technologist", "admin", "manager", "lead", "baker"),
-            credential_digest=fingerprint("bakery-training"),
-        ),
-        Account(
-            network="training",
-            stores=("s7",),
-            actor="baker",
-            roles=("baker",),
-            credential_digest=fingerprint("baker-training"),
-        ),
-    ]
+    return [Account.model_validate(row) for row in identities()]
 
 
 def products() -> list[Card]:
@@ -127,6 +111,27 @@ def pilot_example() -> tuple[Trial, tuple[Day, ...]]:
             )
         )
     return trial, tuple(measured)
+
+
+def trial_for_candidate(version: str) -> Trial:
+    trial, _ = pilot_example()
+    assignments: dict[str, str] = {}
+    for previous in trial.design.clusters:
+        group = trial.group(previous)
+        key = "s7" if group == "treatment" else "s8"
+        assignments[previous] = key if key not in assignments.values() else previous
+    design = trial.design.model_copy(
+        update={
+            "start": ANCHOR.date(),
+            "id": "fall",
+            "model": version,
+            "clusters": {assignments[k]: v for k, v in trial.design.clusters.items()},
+            "history": tuple(
+                r.model_copy(update={"store": assignments[r.store]}) for r in trial.design.history
+            ),
+        }
+    )
+    return freeze(design, True)
 
 
 def seed_demo(db: Postgres) -> None:

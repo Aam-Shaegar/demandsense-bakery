@@ -16,7 +16,7 @@ from ds.adapters.one_c import OneC
 from ds.bootstrap import AccessKey, planning, predictor
 from ds.domain.bakery import RuleError
 from ds.repository.postgres import Postgres
-from ds.resources import UtcClock, local_profile, object_store, secret
+from ds.resources import UtcClock, connection, local_profile, object_store
 from ds.service.metrics import Monitoring
 from ds.service.ports import Context
 from ds.service.releases import Rollout
@@ -48,7 +48,7 @@ def main() -> None:
     if not local_profile() and not api.startswith("https://"):
         raise ValueError("Для проверки API нужен защищённый адрес")
     with ExitStack() as stack:
-        db = Postgres(secret("DS_DATABASE"))
+        db = Postgres(connection())
         stack.callback(db.close)
         objects = object_store()
         forecast = predictor(db, objects)

@@ -14,11 +14,11 @@ from ds.repository.access import PgSessions
 from ds.repository.postgres import Postgres
 from ds.resources import (
     UtcClock,
+    connection,
     handle_failures,
     local_profile,
     object_store,
     ready_storage,
-    secret,
 )
 from ds.service.access import Access
 from ds.service.forecast import Engine, ForecastService, PredictionFailed
@@ -56,7 +56,7 @@ def api():
     if not accounts:
         raise ValueError("Добавьте служебное удостоверение")
     objects = object_store()
-    db = Postgres(secret("DS_DATABASE"), "ds_forecast")
+    db = Postgres(connection(), "ds_forecast")
     load = lru_cache(maxsize=12)(lambda reference: load_engine(objects, reference, local_profile()))
     models: dict[str, Engine] = {user.network: Routed(db, load) for user in accounts}
     access = Access(accounts, PgSessions(db.pool, "ds_forecast"), UtcClock())

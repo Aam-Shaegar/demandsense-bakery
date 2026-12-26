@@ -11,6 +11,11 @@
 !web/public/**
 !web/src/
 !web/src/**
+!web/tests/
+!web/tests/**
+web/node_modules/
+web/dist/
+web/build/
 !web/package.json
 !web/package-lock.json
 !web/tsconfig.json

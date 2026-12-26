@@ -1,7 +1,11 @@
 import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "tests",
-  testMatch: process.env.DS_REPLAY ? "replay.spec.mjs" : "counter.spec.mjs",
+  testMatch: process.env.DS_STACK
+    ? "stack.spec.mjs"
+    : process.env.DS_REPLAY
+      ? "replay.spec.mjs"
+      : "counter.spec.mjs",
   reporter: "line",
   workers: 1,
   timeout: 50000,

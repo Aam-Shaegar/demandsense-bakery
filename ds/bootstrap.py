@@ -17,11 +17,11 @@ from ds.repository.access import PgSessions
 from ds.repository.postgres import Postgres
 from ds.resources import (
     UtcClock,
+    connection,
     handle_failures,
     local_profile,
     object_store,
     ready_storage,
-    secret,
 )
 from ds.service.access import Access
 from ds.service.actions import RecordBatchAction
@@ -99,7 +99,7 @@ def predictor(db: Postgres, objects: S3) -> ForecastHttp:
 
 def api():
     local = local_profile()
-    db = Postgres(secret("DS_DATABASE"))
+    db = Postgres(connection())
     accounts = TypeAdapter(list[Account]).validate_json(
         Path(os.environ["DS_ACCOUNTS"]).read_bytes()
     )
