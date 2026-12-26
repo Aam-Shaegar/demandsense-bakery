@@ -5,10 +5,13 @@ from datetime import datetime
 from pathlib import Path
 
 import pyotp
-from pydantic import TypeAdapter
+from pydantic import SecretStr, TypeAdapter
 
+from ds.adapters.forecast import ForecastHttp
 from ds.adapters.objects import S3
+from ds.adapters.production import search
 from ds.domain.access import Account
+from ds.domain.bakery import Entity, Id
 from ds.domain.validation import PlanValidator
 from ds.repository.access import PgSessions
 from ds.repository.postgres import Postgres
@@ -25,8 +28,12 @@ from ds.service.actions import RecordBatchAction
 from ds.service.closing import CloseShift, Review
 from ds.service.desk import Desk
 from ds.service.exchange import CashRegister, CatalogueImport, Jobs
-from ds.service.plans import ApprovePlan
-from ds.service.ports import Clock
+from ds.service.forecast import WithSeasonal
+from ds.service.observations import Feedback
+from ds.service.plans import ApprovePlan, ReplanShift
+from ds.service.ports import Clock, ForecastPort
+from ds.service.scheduling import Planner
+from ds.service.snapshots import SnapshotBuilder
 from ds.transport.api import Services, create_api
 
 
@@ -35,12 +42,28 @@ def verify_otp(secret: str, code: str, at: datetime) -> bool:
 
 
 def services(
-    db: Postgres, objects: S3, accounts: Sequence[Account], clock: Clock, local: bool = False
+    db: Postgres,
+    objects: S3,
+    accounts: Sequence[Account],
+    clock: Clock,
+    local: bool = False,
+    forecast: ForecastPort | None = None,
 ) -> Services:
+    validator = PlanValidator()
     return Services(
+        replan=ReplanShift(
+            db,
+            validator,
+            SnapshotBuilder(objects),
+            WithSeasonal(forecast, db, objects),
+            Planner(search, validator),
+        )
+        if forecast
+        else None,
+        feedback=Feedback(db),
         access=Access(accounts, PgSessions(db.pool), clock, verify_otp, local),
         desk=Desk(db),
-        plans=ApprovePlan(db, PlanValidator()),
+        plans=ApprovePlan(db, validator),
         actions=RecordBatchAction(db),
         close=CloseShift(db),
         review=Review(db),
@@ -51,13 +74,29 @@ def services(
     )
 
 
+class AccessKey(Entity):
+    network: Id
+    store: Id
+    key: SecretStr
+
+
+def predictor(db: Postgres, objects: S3) -> ForecastHttp:
+    items = TypeAdapter(list[AccessKey]).validate_json(Path(os.environ["DS_ML_KEYS"]).read_bytes())
+    keys = {(v.network, v.store): v.key.get_secret_value() for v in items}
+    if len(keys) != len(items) or not keys:
+        raise ValueError("Нужен уникальный доступ для каждой точки")
+    return ForecastHttp(db, objects, os.environ["DS_ML_URL"], keys, local_profile())
+
+
 def api():
     local = local_profile()
     db = Postgres(secret("DS_DATABASE"))
     accounts = TypeAdapter(list[Account]).validate_json(
         Path(os.environ["DS_ACCOUNTS"]).read_bytes()
     )
-    bundle = services(db, object_store(), accounts, UtcClock(), local)
+    objects = object_store()
+    client = predictor(db, objects)
+    bundle = services(db, objects, accounts, UtcClock(), local, client)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -65,6 +104,7 @@ def api():
             yield
         finally:
             db.close()
+            client.close()
 
     app = create_api(bundle, lifespan)
     handle_failures(app)

@@ -1,4 +1,6 @@
 from datetime import timedelta
+from time import perf_counter
+from uuid import uuid4
 
 from ds.domain.bakery import Conflict, Load, Missing, Plan, RuleError
 from ds.domain.events import Event, Note
@@ -33,7 +35,13 @@ class PlanService:
         with self.transactions(ctx) as tx:
             data = tx.inputs(shift, lock=True)
             writable(data)
-            plan = Plan(shift=shift, revision=previous + 1, loads=loads, reason=reason)
+            plan = Plan(
+                shift=shift,
+                revision=previous + 1,
+                loads=loads,
+                reason=reason,
+                generation=data.generation,
+            )
             self.validator.check(data, plan)
             tx.plans.save_if_current(plan, previous)
             tx.audit("draft", shift, {"revision": plan.revision, "reason": reason})
@@ -52,6 +60,8 @@ class ApprovePlan(PlanService):
                 raise Missing("План отсутствует")
             if draft.revision != previous or draft.state != "draft":
                 raise Conflict("Редакция изменилась. Сравните изменения перед утверждением")
+            if draft.generation is not None and draft.generation != data.generation:
+                raise Conflict("Факты изменились после расчёта. Обновите черновик")
             self.validator.check(data, draft)
             plan = draft.model_copy(update={"revision": previous + 1, "state": "approved"})
             tx.plans.save_if_current(plan, previous)
@@ -96,10 +106,14 @@ class ReplanShift(PlanService):
         self.forecast = forecast
         self.schedule = schedule
 
-    def execute(self, ctx: Context, shift: str) -> Plan:
+    def execute(self, ctx: Context, shift: str, operation: str | None = None) -> Plan:
         ctx.require("manager", "worker")
+        operation = operation or uuid4().hex
+        start = perf_counter()
         with self.transactions(ctx) as tx:
             data = tx.inputs(shift, lock=True)
+            if previous := tx.plans.calculated(shift, operation):
+                return previous
             check_feeds(data)
             query = self.snapshots.freeze(ctx, tx, data)
             tx.commit()
@@ -110,6 +124,7 @@ class ReplanShift(PlanService):
         plan = Plan(
             shift=shift,
             revision=data.revision + 1,
+            generation=data.generation,
             loads=proposal.loads,
             reason="Пересчёт смены",
             snapshot=query.snapshot_id,
@@ -121,11 +136,14 @@ class ReplanShift(PlanService):
         self.validator.check(data, plan)
         with self.transactions(ctx) as tx:
             current = tx.inputs(shift, lock=True)
+            if previous := tx.plans.calculated(shift, operation):
+                return previous
             if (current.generation, current.revision) != (data.generation, data.revision):
                 self.retry(tx, shift, current.generation, current.revision)
                 raise Conflict("Изменились факты или план. Новый расчёт в очереди")
             self.validator.check(current, plan)
             tx.plans.save_if_current(plan, current.revision)
+            tx.plans.record(plan, operation, round(1000 * (perf_counter() - start)))
             tx.audit(
                 "replan",
                 shift,

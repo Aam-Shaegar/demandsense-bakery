@@ -1,8 +1,12 @@
+import json
 import os
 import shutil
 import subprocess
 import tempfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
+from urllib.parse import urlparse
 from uuid import uuid4
 
 import psycopg
@@ -10,6 +14,7 @@ import pytest
 from psycopg import sql
 
 from ds.adapters.objects import S3
+from ds.adapters.one_c import OneC
 from ds.repository.migrate import migrate
 from ds.repository.postgres import Postgres
 from tests.factory import context, inputs
@@ -107,3 +112,51 @@ def candidate():
 
     rows, src = fixture()
     return train(rows, src, code_version())
+
+
+@pytest.fixture
+def gateway():
+    received = {}
+    attempts = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def respond(self, value):
+            payload = json.dumps(value).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def do_GET(self):
+            path = urlparse(self.path).path
+            if path == "/catalogue":
+                self.respond({"store": "s7", "confirmed": list(received.values())})
+            elif path in received:
+                self.respond(received[path])
+            else:
+                self.send_error(404)
+
+        def do_PUT(self):
+            path = urlparse(self.path).path
+            doc = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            attempts.append(path)
+            received[path] = {"document": doc, "receipt": "ack-" + doc["id"][:8]}
+            if len(attempts) == 1:
+                self.close_connection = True
+                return
+            self.respond(received[path])
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        partner = OneC("http://127.0.0.1:" + str(server.server_port), "test", "s7", local=True)
+        try:
+            yield partner, received, attempts
+        finally:
+            partner.close()
+            server.shutdown()
+            thread.join()

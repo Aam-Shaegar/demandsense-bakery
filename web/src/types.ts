@@ -52,7 +52,14 @@ export type Load = {
   start: string;
   trays: number;
 };
-export type Option = { units: number; expected_sales: number; margin: number };
+export type Option = {
+  units: number;
+  expected_sales: number;
+  margin: number;
+  selected?: boolean;
+  waste?: number;
+  loads?: { sku: string; oven: string; at: string; trays: number }[];
+};
 export type Plan = {
   shift: string;
   revision: number;
@@ -64,6 +71,8 @@ export type Plan = {
   solver: string;
   advice: {
     alternatives?: Option[];
+    substitution?: { none: Option | null; moderate: Option | null };
+    manager_review?: boolean;
     margin?: number;
     warning?: string;
     forecast?: {

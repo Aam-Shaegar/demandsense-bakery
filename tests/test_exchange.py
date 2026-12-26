@@ -1,14 +1,9 @@
-import json
 from datetime import timedelta
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
 from unittest.mock import Mock
-from urllib.parse import urlparse
 
 import pytest
 from pydantic import ValidationError
 
-from ds.adapters.one_c import OneC
 from ds.domain.bakery import Conflict, Denied, RuleError
 from ds.domain.exchange import Catalogue, ExchangeError, Line, Mapping, ReceiptFile
 from ds.service.actions import Action, RecordBatchAction
@@ -18,54 +13,6 @@ from ds.service.plans import ApprovePlan, check_feeds
 from tests.factory import context
 from tests.test_bakery import CARD, LOAD, NOW
 from tests.test_postgres import opening
-
-
-@pytest.fixture
-def gateway():
-    received = {}
-    attempts = []
-
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, format, *args):
-            return
-
-        def respond(self, value):
-            payload = json.dumps(value).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
-
-        def do_GET(self):
-            path = urlparse(self.path).path
-            if path == "/catalogue":
-                self.respond({"store": "s7", "confirmed": list(received.values())})
-            elif path in received:
-                self.respond(received[path])
-            else:
-                self.send_error(404)
-
-        def do_PUT(self):
-            path = urlparse(self.path).path
-            doc = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            attempts.append(path)
-            received[path] = {"document": doc, "receipt": "ack-" + doc["id"][:8]}
-            if len(attempts) == 1:
-                self.close_connection = True
-                return
-            self.respond(received[path])
-
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        thread = Thread(target=server.serve_forever)
-        thread.start()
-        partner = OneC("http://127.0.0.1:" + str(server.server_port), "test", "s7", local=True)
-        try:
-            yield partner, received, attempts
-        finally:
-            partner.close()
-            server.shutdown()
-            thread.join()
 
 
 def who(role, minute=0):

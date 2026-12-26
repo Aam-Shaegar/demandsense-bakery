@@ -60,6 +60,10 @@ class Desk:
                 loads = [b["load"] for b in masked["balance"]["batches"].values()]
                 if masked["approved"]:
                     loads.extend(masked["approved"]["loads"])
+                    masked["approved"]["advice"] = {}
+                    masked["approved"]["reason"] = "Утверждено управляющим"
+                    for field in ("snapshot", "scenario", "model"):
+                        masked["approved"][field] = None
                 for load in loads:
                     load["card"].update({"price": 0, "cost": 0, "disposal": 0, "ingredients": {}})
             return result
@@ -78,6 +82,8 @@ class Desk:
         ctx.require("lead", "manager")
         with self.transactions(ctx) as tx:
             data = tx.inputs(shift, lock=True)
+            if data.balance.closed or data.shift.end <= ctx.now:
+                raise Conflict("Нельзя менять ресурсы завершённой смены")
             if change.reserves != data.shift.reserves:
                 ctx.require("manager")
             if (

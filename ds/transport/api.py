@@ -19,11 +19,13 @@ from ds.domain.bakery import (
 )
 from ds.domain.events import Check, Opening
 from ds.domain.exchange import Catalogue, Mapping, ReceiptFile
+from ds.domain.observations import Signal
 from ds.service.access import Access
 from ds.service.actions import Action, RecordBatchAction
 from ds.service.closing import CloseRequest, CloseShift, Review
 from ds.service.desk import Desk, Resources
 from ds.service.exchange import CashRegister, CatalogueImport, Jobs
+from ds.service.observations import Feedback
 from ds.service.plans import ApprovePlan, ReplanShift
 from ds.service.ports import Context
 from ds.transport.common import guard
@@ -40,6 +42,7 @@ class Services:
     cash: CashRegister
     erp: CatalogueImport
     jobs: Jobs
+    feedback: Feedback
     ready: Callable[[], bool]
     replan: ReplanShift | None = None
 
@@ -172,8 +175,10 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
         replan = s.replan
 
         @app.post("/api/v1/shifts/{id}/replan")
-        def compute(id: Id, ctx: Ctx) -> Plan:
-            return replan.execute(ctx, id)
+        def compute(
+            id: Id, ctx: Ctx, idempotency_key: Annotated[Id | None, Header()] = None
+        ) -> Plan:
+            return replan.execute(ctx, id, "manual/" + idempotency_key if idempotency_key else None)
 
     @app.post("/api/v1/shifts/{id}/actions")
     def actions(
@@ -197,6 +202,10 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     @app.post("/api/v1/shifts/{id}/close")
     def close(id: Id, ctx: Ctx, value: CloseRequest):
         return s.close.execute(ctx, id, value)
+
+    @app.post("/api/v1/signals")
+    def signals(ctx: Ctx, values: Annotated[list[Signal], Field(min_length=1, max_length=5000)]):
+        return {"received": s.feedback.record(ctx, values)}
 
     @app.get("/api/v1/cards")
     def cards(ctx: Ctx) -> list[Card]:

@@ -43,6 +43,13 @@ class Events:
 @dataclass
 class Plans:
     history: list[Plan] = field(default_factory=list)
+    calculations: dict = field(default_factory=dict)
+
+    def calculated(self, shift, operation):
+        return self.calculations.get((shift, operation))
+
+    def record(self, plan, operation, duration_ms):
+        self.calculations[plan.shift, operation] = plan
 
     def get(self, shift, revision=None, approved=False):
         return next(

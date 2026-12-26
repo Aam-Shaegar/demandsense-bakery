@@ -1,6 +1,6 @@
 export PATH := $(CURDIR)/.venv/bin:$(PATH)
 
-.PHONY: setup check archive web-build full train
+.PHONY: setup check archive web-build full train replay integration
 setup:
 	uv sync --locked --all-extras
 	git config core.hooksPath .githooks
@@ -12,6 +12,12 @@ train:
 web-build:
 	npm --prefix web run check
 	npm --prefix web run build
+
+replay: web-build
+	python tools/local_test.py -s tests/test_replay.py
+
+integration: web-build
+	python tools/local_test.py
 
 full: web-build
 	DS_BROWSER=1 $(MAKE) check

@@ -181,6 +181,7 @@ class Plan(Entity):
     loads: tuple[Load, ...]
     state: Literal["draft", "approved"] = "draft"
     reason: Label
+    generation: Count | None = None
     snapshot: Id | None = None
     scenario: Id | None = None
     model: Id | None = None

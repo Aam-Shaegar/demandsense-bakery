@@ -344,7 +344,9 @@ class Planner:
             "reference_margin": round(reference.margin),
             "excluded": excluded,
             "warning": " ".join(alerts),
-            "alternatives": [o.brief(reference) for o in ranked],
+            "alternatives": [
+                o.brief(reference) | {"selected": o.key == leader.key} for o in ranked
+            ],
             "costs": vars(leader.score.costs),
             "expected_disposal": round(leader.score.disposal),
             "expected_waste": round(leader.score.waste, 2),

@@ -202,6 +202,7 @@ export function PlanDay(p: PanelProps) {
   );
   const pending = loads.filter((l) => !balance.batches[l.id]);
   const [chosen, setChosen] = useState("");
+  const [reviewed, setReviewed] = useState(0);
   const item = loads.find((l) => l.id === chosen) ?? pending[0] ?? loads[0];
   const [edit, setEdit] = useState<Load>();
   const [resources, setResources] = useState(false);
@@ -386,7 +387,7 @@ export function PlanDay(p: PanelProps) {
       {data.unresolved > 0 && (
         <div className="notice">Строки кассы на сверке · {data.unresolved}</div>
       )}
-      {forecast?.source === "seasonal" && (
+      {forecast?.source === "seasonal" && !plan?.advice.warning && (
         <div className="notice">
           Прогнозный сервис недоступен. Использована сезонная медиана по
           интервалам наличия.
@@ -854,6 +855,38 @@ export function PlanDay(p: PanelProps) {
                 Снято задание · {l.card.name}, {time(l.start, tz)}
               </p>
             ))}
+          {plan.advice.substitution && (
+            <section>
+              <h3>Как влияют замены</h3>
+              {(["none", "moderate"] as const).map((key) => {
+                const option = plan.advice.substitution?.[key];
+                return (
+                  <div key={key} className="line">
+                    <span>
+                      {key === "none" ? "Без замен" : "С заменой 30%"}
+                    </span>
+                    <b>
+                      {option
+                        ? option.units + " шт. · " + rub(option.margin)
+                        : "Нет допустимого графика"}
+                    </b>
+                  </div>
+                );
+              })}
+              {plan.advice.manager_review && plan.state === "draft" && (
+                <label className="tools">
+                  <input
+                    type="checkbox"
+                    checked={reviewed === plan.revision}
+                    onChange={(e) =>
+                      setReviewed(e.target.checked ? plan.revision : 0)
+                    }
+                  />
+                  Я сравнил варианты и подтверждаю выбор партии
+                </label>
+              )}
+            </section>
+          )}
           {candidates.length > 0 && (
             <>
               <h3>Варианты выпуска</h3>
@@ -867,8 +900,16 @@ export function PlanDay(p: PanelProps) {
                 </thead>
                 <tbody>
                   {candidates.map((o, i) => (
-                    <tr key={i}>
-                      <td>{o.units} шт.</td>
+                    <tr
+                      key={i}
+                      className={o.selected ? "selected-option" : undefined}
+                    >
+                      <td>
+                        {o.units} шт.
+                        {o.selected && (
+                          <Check size={16} aria-label="Рекомендовано" />
+                        )}
+                      </td>
                       <td>{o.expected_sales.toLocaleString("ru-RU")}</td>
                       <td>{rub(o.margin)}</td>
                     </tr>
@@ -886,7 +927,10 @@ export function PlanDay(p: PanelProps) {
           {plan.state === "draft" && canEdit && (
             <button
               className="primary full"
-              disabled={p.busy}
+              disabled={
+                p.busy ||
+                (!!plan.advice.manager_review && reviewed !== plan.revision)
+              }
               onClick={() => publish("approve")}
             >
               <Check />

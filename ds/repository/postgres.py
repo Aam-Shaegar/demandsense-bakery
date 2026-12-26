@@ -92,6 +92,27 @@ class PgPlanRepository:
         ).fetchone()
         return Plan.model_validate(row[0]) if row else None
 
+    def calculated(self, shift: str, operation: str) -> Plan | None:
+        row = self.db.execute(
+            "SELECT revision FROM calculations WHERE network=%s AND store=%s AND shift=%s AND operation=%s",
+            (*self.scope, shift, operation),
+        ).fetchone()
+        return self.get(shift, row[0]) if row else None
+
+    def record(self, plan: Plan, operation: str, duration_ms: int) -> None:
+        self.db.execute(
+            "INSERT INTO calculations VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+            (
+                *self.scope,
+                plan.shift,
+                operation,
+                plan.generation,
+                plan.revision,
+                self.at,
+                duration_ms,
+            ),
+        )
+
     def save_if_current(self, plan: Plan, previous: int) -> None:
         if (
             plan.revision != previous + 1

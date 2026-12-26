@@ -1527,3 +1527,12 @@ dialog .line {
     justify-self: start;
   }
 }
+.selected-option {
+  background: #e2f2e9;
+  color: #0c5844;
+  font-weight: 700;
+}
+.selected-option svg {
+  margin-left: 8px;
+  vertical-align: middle;
+}

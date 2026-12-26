@@ -16,6 +16,7 @@ export async function api<T>(
 ): Promise<T> {
   const headers: Record<string, string> = { "X-Requested-With": "DemandSense" };
   if (store) headers["X-Store"] = store;
+  if (path.endsWith("/replan")) headers["Idempotency-Key"] = uid();
   if (payload !== undefined) headers["Content-Type"] = "application/json";
   if (revision !== undefined) headers["If-Match"] = '"' + revision + '"';
   let response: Response;
