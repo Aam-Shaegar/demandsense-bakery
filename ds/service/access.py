@@ -10,8 +10,8 @@ from ds.service.ports import Clock, Context
 
 
 class Sessions(Protocol):
-    def issue(self, digest: str, account: str, expires: datetime) -> None: ...
-    def lookup(self, digest: str, now: datetime) -> str | None: ...
+    def issue(self, digest: str, user: Account, expires: datetime) -> None: ...
+    def lookup(self, digest: str, now: datetime) -> tuple[str, str] | None: ...
     def revoke(self, digest: str) -> None: ...
     def consume(self, digest: str, minute: int) -> int: ...
     def otp_tick(self, digest: str, tick: int) -> bool: ...
@@ -66,9 +66,7 @@ class Access:
                 raise Unauthorized
         token = token_urlsafe(40)
         duration = 900 if user.privileged and not self.local else 43200
-        self.sessions.issue(
-            fingerprint(token), user.credential_digest, now + timedelta(seconds=duration)
-        )
+        self.sessions.issue(fingerprint(token), user, now + timedelta(seconds=duration))
         return token, duration
 
     def identify(self, cookie: str, bearer: str) -> Account:
@@ -79,9 +77,9 @@ class Access:
         else:
             if not cookie:
                 raise Unauthorized
-            digest = self.sessions.lookup(fingerprint(cookie), self.clock.now())
-            user = self.accounts.get(digest or "")
-            if not user or user.machine:
+            session = self.sessions.lookup(fingerprint(cookie), self.clock.now())
+            user = self.accounts.get(session[0]) if session else None
+            if not user or user.machine or not session or session[1] != user.network:
                 raise Unauthorized
         self.limit("requests", user.credential_digest, 240)
         return user

@@ -47,6 +47,10 @@ COPY ds/bootstrap.py ds/resources.py ds/worker.py ds/
 USER 10001:10001
 EXPOSE 8000
 CMD ["uvicorn","ds.bootstrap:api","--factory","--host","0.0.0.0","--port","8000","--no-access-log","--no-proxy-headers"]
+FROM api AS admin
+COPY migrations migrations
+COPY ds/admin.py ds/
+ENTRYPOINT ["python","-m","ds.admin"]
 FROM api AS lab
 COPY migrations migrations
 COPY ds/demo.py ds/demo_users.py ds/lab.py ds/

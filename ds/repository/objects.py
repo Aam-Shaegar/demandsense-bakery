@@ -1,3 +1,4 @@
+import re
 from collections.abc import Iterator
 
 import psycopg
@@ -31,6 +32,11 @@ def inventory(db: psycopg.Connection, ctx: Context) -> Iterator[tuple[str, str]]
     with db.cursor(name="object_inventory") as records:
         records.execute(statement, (ctx.network, ctx.store))
         for key, digest in records:
-            if not key.startswith(prefixes) or ".." in key or not digest or len(digest) != 64:
+            if (
+                not key.startswith(prefixes)
+                or ".." in key
+                or not digest
+                or not re.fullmatch("[a-f0-9]{64}", digest)
+            ):
                 raise RuleError("Неверная ссылка на объект")
             yield key, digest

@@ -7,10 +7,18 @@ from botocore.exceptions import ClientError
 
 
 class S3:
-    def __init__(self, endpoint: str, bucket: str, region: str = "us-east-1", local: bool = False):
+    def __init__(
+        self,
+        endpoint: str,
+        bucket: str,
+        region: str = "us-east-1",
+        local: bool = False,
+        profile: str | None = None,
+    ):
         if not local and urlparse(endpoint).scheme != "https":
             raise ValueError("Для S3 требуется HTTPS")
-        self.client = boto3.client(
+        session = boto3.Session(profile_name=profile)
+        self.client = session.client(
             "s3",
             endpoint_url=endpoint,
             region_name=region,

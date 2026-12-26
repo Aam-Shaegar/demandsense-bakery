@@ -13,6 +13,7 @@ from ds.domain.events import Balance, Event, replay
 from ds.domain.observations import Sample, Signal
 from ds.domain.planning import Inputs, SavedForecast
 from ds.repository.exchange import PgExchange
+from ds.repository.lifecycle import share
 from ds.repository.metrics import PgMetrics
 from ds.repository.portfolio import PgPortfolio
 from ds.repository.releases import PgReleases
@@ -455,6 +456,7 @@ class Postgres:
         with self.pool.connection() as db:
             try:
                 db.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(self.role)))
+                share(db, ctx.network)
                 db.execute(
                     "SELECT set_config('ds.network',%s,true), set_config('ds.store',%s,true)",
                     (ctx.network, ctx.store),
