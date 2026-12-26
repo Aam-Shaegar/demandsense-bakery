@@ -52,3 +52,11 @@ status:
 .PHONY: demo-check
 demo-check:
 	DS_STACK=1 DS_URL=http://127.0.0.1:$${DS_WEB_PORT:-18731} DS_PREVIEW="$(CURDIR)/artifacts/preview" npm --prefix web test
+
+.PHONY: capacity
+capacity:
+	python tools/local_test.py -s --tb=short tests/capacity.py
+
+.PHONY: restore-check
+restore-check:
+	python tools/local_test.py -s --tb=short tests/resilience.py
