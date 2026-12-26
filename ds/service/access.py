@@ -27,7 +27,7 @@ class Access:
         accounts: Sequence[Account],
         sessions: Sessions,
         clock: Clock,
-        verify: Callable[[str, str, datetime], bool],
+        verify: Callable[[str, str, datetime], bool] | None = None,
         local: bool = False,
     ):
         self.accounts = {a.credential_digest: a for a in accounts}
@@ -56,7 +56,11 @@ class Access:
             raise Unauthorized
         now = self.clock.now()
         if user.privileged and not self.local:
-            if not user.otp or not self.verify(user.otp.get_secret_value(), code, now):
+            if (
+                not user.otp
+                or not self.verify
+                or not self.verify(user.otp.get_secret_value(), code, now)
+            ):
                 raise Unauthorized
             if not self.sessions.otp_tick(user.credential_digest, int(now.timestamp() // 30)):
                 raise Unauthorized

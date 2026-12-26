@@ -11,7 +11,7 @@ from psycopg_pool import ConnectionPool
 from ds.domain.bakery import Card, Conflict, Missing, Plan, Shift, Store
 from ds.domain.events import Balance, Event, replay
 from ds.domain.observations import Sample, Signal
-from ds.domain.planning import Inputs
+from ds.domain.planning import Inputs, SavedForecast
 from ds.repository.exchange import PgExchange
 from ds.service.ports import Context, EventRepository, ExchangeRepository, PlanRepository
 
@@ -315,6 +315,44 @@ class PgUnit:
                 (*self.scope, start, cut),
             )
         ]
+
+    def forecast(self, request_id: str) -> SavedForecast | None:
+        row = self.db.execute(
+            """
+            SELECT fingerprint,snapshot,response,object_key,digest FROM forecasts
+            WHERE network=%s AND store=%s AND request_id=%s""",
+            (*self.scope, request_id),
+        ).fetchone()
+        return (
+            SavedForecast(
+                fingerprint=row[0], snapshot=row[1], response=row[2], key=row[3], digest=row[4]
+            )
+            if row
+            else None
+        )
+
+    def store_forecast(self, result: SavedForecast, elapsed: int) -> SavedForecast:
+        request_id = result.response.request_id
+        self.db.execute(
+            """
+            INSERT INTO forecasts VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            ON CONFLICT(network,request_id) DO NOTHING""",
+            (
+                *self.scope,
+                request_id,
+                result.snapshot,
+                result.fingerprint,
+                Jsonb(result.response.model_dump(mode="json")),
+                result.key,
+                result.digest,
+                self.ctx.now,
+                elapsed,
+            ),
+        )
+        stored = self.forecast(request_id)
+        if not stored:
+            raise Conflict("Идентификатор прогноза занят")
+        return stored
 
     def signals(self, at: datetime) -> list[dict]:
         return [

@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from datetime import datetime
 from hashlib import sha256
 from math import ceil, isfinite
@@ -7,17 +6,10 @@ import numpy as np
 
 from ds.domain.bakery import RuleError
 from ds.domain.frame import Frame, grid
-from ds.domain.planning import ForecastQuery, Paths
+from ds.domain.planning import Draw, ForecastQuery, Paths
 from ds.domain.season import SeasonalIndex
 from ds.ml.features import NUMERIC, SCHEMA, Point, vector
 from ds.ml.negative_binomial import means, quantiles
-
-
-@dataclass(frozen=True)
-class Draw:
-    version: str
-    paths: Paths
-    cold: frozenset[str]
 
 
 def validate(model: dict, network: str, local: bool) -> None:

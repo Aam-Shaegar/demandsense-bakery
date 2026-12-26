@@ -1,19 +1,17 @@
 import os
-import socket
 import subprocess
-import threading
 import time
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
-import uvicorn
 from fastapi.staticfiles import StaticFiles
 
 from ds.bootstrap import services
 from ds.demo import ANCHOR, accounts, seed_demo
 from ds.repository.postgres import Postgres
 from ds.transport.api import create_api
+from tests.server import serve
 
 
 class Advancing:
@@ -38,18 +36,8 @@ def test_counter(database, objects):
     seed_demo(db)
     app = create_api(services(db, objects, accounts(), Advancing(), True))
     app.mount("/", StaticFiles(directory="web/dist", html=True))
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        url = "http://127.0.0.1:" + str(sock.getsockname()[1])
-        server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
-        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]})
-        thread.start()
-        try:
-            for _ in range(100):
-                if server.started:
-                    break
-                time.sleep(0.05)
-            assert server.started
+    try:
+        with serve(app) as url:
             subprocess.run(
                 ["npm", "--prefix", "web", "test"],
                 env=os.environ
@@ -57,7 +45,5 @@ def test_counter(database, objects):
                 check=True,
                 timeout=180,
             )
-        finally:
-            server.should_exit = True
-            thread.join(10)
-            db.close()
+    finally:
+        db.close()

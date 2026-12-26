@@ -1,0 +1,32 @@
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
+FROM python:3.14.6-slim AS python
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH=/app/.venv/bin:$PATH OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+FROM python AS dependencies
+COPY --from=uv /uv /usr/local/bin/uv
+COPY pyproject.toml uv.lock ./
+ENV UV_NO_DEV=1 UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy
+FROM dependencies AS model-deps
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --extra model --no-install-project
+FROM model-deps AS train-deps
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --extra model --extra training --no-install-project
+FROM model-deps AS forecast-deps
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --extra model --extra http --no-install-project
+FROM python AS training
+COPY --from=train-deps /app/.venv .venv
+COPY ds/domain ds/domain
+COPY ds/ml ds/ml
+USER 10001:10001
+ENTRYPOINT ["python","-m","ds.ml.train"]
+FROM python AS forecast
+COPY --from=forecast-deps /app/.venv .venv
+COPY ds/domain ds/domain
+COPY ds/ml/features.py ds/ml/negative_binomial.py ds/ml/runtime.py ds/ml/
+COPY ds/adapters/objects.py ds/adapters/
+COPY ds/repository ds/repository
+COPY ds/service/access.py ds/service/forecast.py ds/service/ports.py ds/service/snapshots.py ds/service/
+COPY ds/transport/common.py ds/transport/forecast.py ds/transport/
+COPY ds/resources.py ds/inference.py ds/
+USER 10001:10001
+EXPOSE 8100
+CMD ["uvicorn","ds.inference:api","--factory","--host","0.0.0.0","--port","8100","--no-access-log","--no-proxy-headers"]

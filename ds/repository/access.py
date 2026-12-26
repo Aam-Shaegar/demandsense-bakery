@@ -1,19 +1,22 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from typing import Literal
 
 import psycopg
+from psycopg import sql
 from psycopg_pool import ConnectionPool
 
 
 class PgSessions:
-    def __init__(self, pool: ConnectionPool):
+    def __init__(self, pool: ConnectionPool, role: Literal["ds_app", "ds_forecast"] = "ds_app"):
+        self.role = role
         self.pool = pool
 
     @contextmanager
     def _transaction(self, digest: str) -> Iterator[psycopg.Connection]:
         with self.pool.connection() as db:
-            db.execute("SET LOCAL ROLE ds_app")
+            db.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(self.role)))
             db.execute("SELECT set_config('ds.access',%s,true)", (digest,))
             yield db
 

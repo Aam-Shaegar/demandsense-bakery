@@ -6,7 +6,16 @@ from ds.domain.bakery import Card, Denied, Entity, Id, Instant, Plan, Shift, Sto
 from ds.domain.events import Balance, Event
 from ds.domain.exchange import Confirmation, Job, Line, Mapping
 from ds.domain.observations import Sample, Signal
-from ds.domain.planning import Document, Forecast, ForecastQuery, Inputs, Paths, Proposal, Run
+from ds.domain.planning import (
+    Document,
+    Forecast,
+    ForecastQuery,
+    Inputs,
+    Paths,
+    Proposal,
+    Run,
+    SavedForecast,
+)
 
 
 class Context(Entity):
@@ -83,6 +92,8 @@ class UnitOfWork(Protocol):
     def issued(self, start: datetime, stop: datetime) -> list[Signal]: ...
     def append_samples(self, rows: list[Sample]) -> None: ...
     def samples(self, start: datetime, cut: datetime) -> list[Sample]: ...
+    def forecast(self, request_id: str) -> SavedForecast | None: ...
+    def store_forecast(self, result: SavedForecast, elapsed: int) -> SavedForecast: ...
     def signals(self, at: datetime) -> list[dict]: ...
     def record_snapshot(
         self, id: str, shift: str, key: str, digest: str, sources: dict

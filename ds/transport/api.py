@@ -3,29 +3,22 @@ import io
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Annotated
-from uuid import uuid4
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from pydantic import Field, SecretStr, ValidationError
+from pydantic import Field, SecretStr
 
-from ds.domain.access import Account, Throttled, Unauthorized
+from ds.domain.access import Account
 from ds.domain.bakery import (
     Card,
-    Conflict,
-    Denied,
     Entity,
     Id,
     Label,
     Load,
-    Missing,
     Plan,
-    RuleError,
     Shift,
 )
 from ds.domain.events import Check, Opening
-from ds.domain.exchange import Catalogue, ExchangeError, Mapping, ReceiptFile
+from ds.domain.exchange import Catalogue, Mapping, ReceiptFile
 from ds.service.access import Access
 from ds.service.actions import Action, RecordBatchAction
 from ds.service.closing import CloseRequest, CloseShift, Review
@@ -33,6 +26,7 @@ from ds.service.desk import Desk, Resources
 from ds.service.exchange import CashRegister, CatalogueImport, Jobs
 from ds.service.plans import ApprovePlan, ReplanShift
 from ds.service.ports import Context
+from ds.transport.common import guard
 
 
 @dataclass(frozen=True)
@@ -82,65 +76,6 @@ def expected(if_match: Annotated[str | None, Header()] = None) -> int:
     if not revision.isdecimal() or len(revision) > 9 or if_match not in (revision, f'"{revision}"'):
         raise HTTPException(422, "Проверьте номер редакции")
     return int(revision)
-
-
-def error_body(status: int, detail: str) -> JSONResponse:
-    return JSONResponse(status_code=status, content={"detail": detail})
-
-
-def guard(app: FastAPI) -> None:
-    @app.middleware("http")
-    async def protect(request: Request, call_next):
-        if (
-            request.method not in {"GET", "HEAD", "OPTIONS"}
-            and not request.headers.get("authorization")
-            and request.headers.get("X-Requested-With") != "DemandSense"
-        ):
-            return error_body(403, "Нужен запрос приложения DemandSense")
-        size = request.headers.get("content-length", "0")
-        if not size.isdecimal() or len(size) > 9 or int(size) > 4_000_000:
-            return error_body(413, "Разбейте выгрузку на части")
-        trace = uuid4().hex
-        response = await call_next(request)
-        response.headers.update(
-            {
-                "X-Request-ID": trace,
-                "X-Content-Type-Options": "nosniff",
-                "Cache-Control": "no-store",
-                "Referrer-Policy": "no-referrer",
-                "X-Frame-Options": "DENY",
-            }
-        )
-        return response
-
-    @app.exception_handler(RuleError)
-    def rule(request: Request, error: RuleError):
-        code = {Missing: 404, Denied: 403, Conflict: 409}.get(type(error), 422)
-        return error_body(code, str(error))
-
-    @app.exception_handler(RequestValidationError)
-    @app.exception_handler(ValidationError)
-    def invalid(request: Request, error: RequestValidationError | ValidationError):
-        names = [".".join(str(k) for k in e["loc"] if k != "body") for e in error.errors()[:4]]
-        fields = ", ".join(
-            n for n in names if n and len(n) < 70 and all(c.isalnum() or c in "_." for c in n)
-        )
-        return error_body(
-            422, "Проверьте обязательные поля и единицы" + (" — " + fields if fields else "")
-        )
-
-    @app.exception_handler(Unauthorized)
-    def auth_failed(request: Request, error: Unauthorized):
-        return error_body(401, "Войдите заново. Проверьте код доступа и второй фактор")
-
-    @app.exception_handler(Throttled)
-    def limit(request: Request, error: Throttled):
-        return error_body(429, "Слишком много запросов. Повторите через минуту")
-
-    @app.exception_handler(ExchangeError)
-    @app.exception_handler(OSError)
-    def unavailable(request: Request, error: Exception):
-        return error_body(503, "Зависимость недоступна. Повторите запрос с тем же ключом")
 
 
 def create_api(s: Services, lifespan=None) -> FastAPI:

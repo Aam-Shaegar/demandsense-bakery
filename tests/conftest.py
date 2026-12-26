@@ -99,3 +99,11 @@ def objects():
     s3 = S3(os.environ["DS_S3_ENDPOINT"], os.environ["S3_BUCKET"], local=True)
     s3.client.head_bucket(Bucket=s3.bucket)
     return s3
+
+
+@pytest.fixture(scope="session")
+def candidate():
+    from ds.ml.train import code_version, fixture, train
+
+    rows, src = fixture()
+    return train(rows, src, code_version())

@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal, Self
 
@@ -50,6 +51,14 @@ class Forecast(Entity):
     source: Literal["model", "seasonal", "control"] = "model"
 
 
+class SavedForecast(Entity):
+    fingerprint: str = Field(pattern="^[0-9a-f]{64}$")
+    snapshot: Id
+    response: Forecast
+    key: str
+    digest: str = Field(pattern="^[0-9a-f]{64}$")
+
+
 class Paths(Entity):
     paths: tuple[dict[Id, tuple[Count, ...]], ...] = Field(min_length=1)
     weights: tuple[float, ...]
@@ -65,7 +74,7 @@ class Paths(Entity):
         ):
             raise ValueError("Проверьте вероятности траекторий")
         for sku, row in self.transitions.items():
-            if sku in row or not sum(row.values()) <= 1 or any(x < 0 for x in row.values()):
+            if sku in row or not sum(row.values()) <= 1 + 1e-10 or any(x < 0 for x in row.values()):
                 raise ValueError("Проверьте матрицу замен")
         return self
 
@@ -112,3 +121,10 @@ class Document(Entity):
     units: Count
     at: Instant
     replaces: Id | None = None
+
+
+@dataclass(frozen=True)
+class Draw:
+    version: str
+    paths: Paths
+    cold: frozenset[str]

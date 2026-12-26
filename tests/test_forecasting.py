@@ -11,7 +11,7 @@ from ds.domain.season import SeasonalIndex
 from ds.ml.features import NUMERIC, Point, columns, vector
 from ds.ml.negative_binomial import fit, likelihood
 from ds.ml.runtime import Regression, errors
-from ds.ml.train import code_version, encode, fixture, train, validate
+from ds.ml.train import encode, fixture, train, validate
 from ds.repository.postgres import Postgres
 from ds.service.closing import CloseRequest, CloseShift
 from ds.service.observations import Feedback
@@ -19,12 +19,6 @@ from ds.service.snapshots import SnapshotBuilder
 from tests.factory import context
 from tests.test_bakery import NOW
 from tests.test_postgres import late, opening
-
-
-@pytest.fixture(scope="session")
-def candidate():
-    rows, src = fixture()
-    return train(rows, src, code_version())
 
 
 def test_ds03():
