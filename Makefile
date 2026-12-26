@@ -9,7 +9,8 @@ check:
 	python tools/guard.py index
 	ruff format --check .
 	ruff check .
-	python -m compileall -q tests tools
+	mypy ds
+	python -m compileall -q ds tests tools
 	python -m pytest -q
 
 archive:
