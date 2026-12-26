@@ -16,4 +16,14 @@ jobs:
           version: 0.14.0
       - run: uv sync --frozen --all-extras
       - run: .venv/bin/python tools/guard.py history
+      - run: sudo apt-get update && sudo apt-get install -y postgresql
+      - run: |
+          echo "$(find /usr/lib/postgresql -name postgres -type f | sort -V | tail -1 | xargs dirname)" >> "$GITHUB_PATH"
+          echo "AWS_ACCESS_KEY_ID=$(openssl rand -hex 12)" >> "$GITHUB_ENV"
+          echo "AWS_SECRET_ACCESS_KEY=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          echo "S3_BUCKET=demandsense-test" >> "$GITHUB_ENV"
+          echo "DS_S3_ENDPOINT=http://127.0.0.1:18734" >> "$GITHUB_ENV"
+      - run: |
+          docker run -d --name ds-object-test -p 127.0.0.1:18734:8333 -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e S3_BUCKET chrislusf/seaweedfs:4.48 mini -dir=/data
+          curl --retry 20 --retry-delay 1 --retry-connrefused --silent -o /dev/null "$DS_S3_ENDPOINT"
       - run: make check

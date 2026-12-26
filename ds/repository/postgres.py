@@ -1,0 +1,285 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
+from typing import Literal
+
+import psycopg
+from psycopg import sql
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+
+from ds.domain.bakery import Card, Conflict, Missing, Plan, Shift, Store
+from ds.domain.events import Balance, Event, replay
+from ds.domain.planning import Inputs
+from ds.service.ports import Context, EventRepository, PlanRepository
+
+
+class PgEventRepository:
+    def __init__(self, db: psycopg.Connection, scope: tuple[str, str]):
+        self.db = db
+        self.scope = scope
+
+    def get(self, source: str, key: str, revision: int) -> Event | None:
+        row = self.db.execute(
+            "SELECT body FROM events WHERE network=%s AND store=%s AND source=%s AND external_key=%s AND revision=%s",
+            (*self.scope, source, key, revision),
+        ).fetchone()
+        return Event.model_validate(row[0]) if row else None
+
+    def append(self, event: Event) -> bool:
+        identity = (*self.scope, event.source, event.key)
+        self.db.execute(
+            "INSERT INTO event_keys VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+            (*identity, event.shift),
+        )
+        if not self.db.execute(
+            "SELECT 1 FROM event_keys WHERE network=%s AND store=%s AND source=%s AND external_key=%s AND shift=%s",
+            (*identity, event.shift),
+        ).fetchone():
+            raise Conflict("Ключ уже относится к другой смене")
+        row = self.db.execute(
+            "INSERT INTO events VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING revision",
+            (
+                *identity,
+                event.revision,
+                event.shift,
+                event.at,
+                event.received,
+                Jsonb(event.model_dump(mode="json")),
+            ),
+        ).fetchone()
+        if not row:
+            existing = self.get(event.source, event.key, event.revision)
+            if not existing or not existing.same_operation(event):
+                raise Conflict("Ключ события занят")
+            return False
+        self.db.execute(
+            "UPDATE shifts SET generation=generation+1 WHERE network=%s AND store=%s AND id=%s",
+            (*self.scope, event.shift),
+        )
+        return True
+
+    def as_of(self, shift: str, at: datetime) -> list[Event]:
+        rows = self.db.execute(
+            """
+            SELECT body FROM (
+                SELECT DISTINCT ON (source, external_key) body, occurred, received, source, external_key
+                FROM events WHERE network=%s AND store=%s AND shift=%s AND received<=%s
+                ORDER BY source, external_key, revision DESC
+            ) known WHERE occurred<=%s ORDER BY occurred,received,source,external_key
+        """,
+            (*self.scope, shift, at, at),
+        )
+        return [Event.model_validate(body) for (body,) in rows]
+
+
+class PgPlanRepository:
+    def __init__(self, db: psycopg.Connection, ctx: Context):
+        self.db = db
+        self.scope = (ctx.network, ctx.store)
+        self.at = ctx.now
+
+    def get(self, shift: str, revision: int | None = None, approved: bool = False) -> Plan | None:
+        row = self.db.execute(
+            """
+        SELECT body FROM plans WHERE network=%s AND store=%s AND shift=%s
+        AND (%s::integer IS NULL OR revision=%s) AND (NOT %s OR body->>'state'='approved')
+        ORDER BY revision DESC LIMIT 1
+        """,
+            (*self.scope, shift, revision, revision, approved),
+        ).fetchone()
+        return Plan.model_validate(row[0]) if row else None
+
+    def save_if_current(self, plan: Plan, previous: int) -> None:
+        if (
+            plan.revision != previous + 1
+            or not self.db.execute(
+                """
+            UPDATE shifts SET revision=revision+1 WHERE network=%s AND store=%s AND id=%s
+            AND revision=%s AND closed_at IS NULL RETURNING revision
+        """,
+                (*self.scope, plan.shift, previous),
+            ).fetchone()
+        ):
+            raise Conflict("Сохранена другая редакция или смена закрыта")
+        self.db.execute(
+            "INSERT INTO plans VALUES (%s,%s,%s,%s,%s,%s,%s)",
+            (
+                *self.scope,
+                plan.shift,
+                plan.revision,
+                Jsonb(plan.model_dump(mode="json")),
+                plan.snapshot,
+                self.at,
+            ),
+        )
+
+
+class PgUnit:
+    def __init__(self, db: psycopg.Connection, ctx: Context):
+        self.db = db
+        self.ctx = ctx
+        self.scope = (ctx.network, ctx.store)
+        self.events: EventRepository = PgEventRepository(db, self.scope)
+        self.plans: PlanRepository = PgPlanRepository(db, ctx)
+
+    def store_info(self) -> Store:
+        row = self.db.execute(
+            "SELECT body FROM stores WHERE network=%s AND store=%s AND active", self.scope
+        ).fetchone()
+        if not row:
+            raise Missing("Точка недоступна")
+        return Store.model_validate(row[0])
+
+    def add_store(self, store: Store) -> None:
+        self.db.execute(
+            "INSERT INTO stores(network,store,body) VALUES(%s,%s,%s)",
+            (*self.scope, Jsonb(store.model_dump(mode="json"))),
+        )
+
+    def add_shift(self, shift: Shift) -> None:
+        if not self.db.execute(
+            "INSERT INTO shifts(network,store,id,body) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id",
+            (*self.scope, shift.id, Jsonb(shift.model_dump(mode="json"))),
+        ).fetchone():
+            raise Conflict("Смена уже создана")
+
+    def add_card(self, card: Card) -> None:
+        if not self.db.execute(
+            "INSERT INTO cards VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING revision",
+            (
+                *self.scope,
+                card.sku,
+                card.version,
+                card.valid_from,
+                Jsonb(card.model_dump(mode="json")),
+                self.ctx.now,
+            ),
+        ).fetchone():
+            raise Conflict("Версия карты уже существует")
+        self.db.execute(
+            "UPDATE shifts SET generation=generation+1 WHERE network=%s AND store=%s AND closed_at IS NULL",
+            self.scope,
+        )
+
+    def cards(self, at: datetime, approved: bool = True) -> dict[str, Card]:
+        rows = self.db.execute(
+            """
+        SELECT DISTINCT ON (sku) body FROM cards WHERE network=%s AND store=%s AND valid_from<=%s
+        AND (NOT %s OR body->>'approved'='true') AND created_at<=%s ORDER BY sku,revision DESC
+        """,
+            (*self.scope, at, approved, self.ctx.now),
+        )
+        return {row["sku"]: Card.model_validate(row) for (row,) in rows}
+
+    def inputs(self, shift: str, lock: bool = False) -> Inputs:
+        query = sql.SQL(
+            "SELECT body,generation,revision,complete_to FROM shifts WHERE network=%s AND store=%s AND id=%s {}"
+        ).format(sql.SQL("FOR UPDATE" if lock else ""))
+        row = self.db.execute(query, (*self.scope, shift)).fetchone()
+        if not row:
+            raise Missing("Смена недоступна")
+        value = Shift.model_validate(row[0])
+        return Inputs(
+            store=self.store_info(),
+            shift=value,
+            as_of=self.ctx.now,
+            generation=row[1],
+            revision=row[2],
+            complete_to=row[3],
+            approved=self.plans.get(shift, approved=True),
+            cards=self.cards(max(self.ctx.now, value.start)),
+            balance=replay(self.events.as_of(shift, self.ctx.now)),
+        )
+
+    def balance(self, shift: str, balance: Balance) -> None:
+        self.db.execute(
+            "INSERT INTO balances VALUES(%s,%s,%s,%s) ON CONFLICT(network,store,shift) DO UPDATE SET body=EXCLUDED.body",
+            (*self.scope, shift, Jsonb(balance.model_dump(mode="json"))),
+        )
+        if balance.closed:
+            self.db.execute(
+                "UPDATE shifts SET closed_at=%s WHERE network=%s AND store=%s AND id=%s",
+                (self.ctx.now, *self.scope, shift),
+            )
+
+    def enqueue(self, kind: str, key: str, payload: dict) -> None:
+        self.db.execute(
+            "INSERT INTO jobs(network,store,kind,id,body,queued,due) VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+            (*self.scope, kind, key, Jsonb(payload), self.ctx.now, self.ctx.now),
+        )
+
+    def audit(self, operation: str, subject: str, details: dict) -> None:
+        self.db.execute(
+            "INSERT INTO audit(network,store,actor,at,operation,subject,details) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+            (*self.scope, self.ctx.actor, self.ctx.now, operation, subject, Jsonb(details)),
+        )
+
+    def signals(self, at: datetime) -> list[dict]:
+        return [
+            body
+            for (body,) in self.db.execute(
+                """
+            SELECT DISTINCT ON(id) body FROM signals WHERE network=%s AND store=%s
+            AND received<=%s AND issued<=%s ORDER BY id,issued DESC
+        """,
+                (*self.scope, at, at),
+            )
+        ]
+
+    def record_snapshot(self, id: str, shift: str, key: str, digest: str, sources: dict) -> None:
+        self.db.execute(
+            "INSERT INTO snapshots VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+            (*self.scope, id, shift, self.ctx.now, key, digest, Jsonb(sources)),
+        )
+        if self.snapshot(id) != (key, digest):
+            raise Conflict("Идентификатор снимка уже занят")
+
+    def snapshot(self, id: str) -> tuple[str, str]:
+        row = self.db.execute(
+            "SELECT object_key,digest FROM snapshots WHERE network=%s AND store=%s AND id=%s",
+            (*self.scope, id),
+        ).fetchone()
+        if not row:
+            raise Missing("Срез недоступен")
+        return row[0], row[1]
+
+    def commit(self) -> None:
+        self.db.commit()
+
+
+class Postgres:
+    def __init__(
+        self,
+        dsn: str,
+        role: Literal["ds_app", "ds_forecast", "ds_training"] = "ds_app",
+        size: int = 8,
+    ):
+        self.role = role
+        self.pool = ConnectionPool(
+            dsn,
+            min_size=0,
+            max_size=size,
+            timeout=5,
+            kwargs={
+                "connect_timeout": 4,
+                "options": "-c timezone=UTC -c statement_timeout=15000 -c lock_timeout=4000",
+            },
+            open=True,
+        )
+
+    @contextmanager
+    def __call__(self, ctx: Context) -> Iterator[PgUnit]:
+        with self.pool.connection() as db:
+            try:
+                db.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(self.role)))
+                db.execute(
+                    "SELECT set_config('ds.network',%s,true), set_config('ds.store',%s,true)",
+                    (ctx.network, ctx.store),
+                )
+                yield PgUnit(db, ctx)
+            finally:
+                db.rollback()
+
+    def close(self) -> None:
+        self.pool.close()
