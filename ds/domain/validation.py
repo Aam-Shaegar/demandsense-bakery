@@ -1,0 +1,99 @@
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta
+from itertools import pairwise
+
+from ds.domain.bakery import Load, Plan, RuleError
+from ds.domain.planning import Inputs
+
+
+def labor(load: Load) -> set[datetime]:
+    return {
+        load.prep,
+        load.start - timedelta(minutes=load.card.proof),
+        load.start,
+        load.finish,
+        load.ready,
+    }
+
+
+class PlanValidator:
+    def check(self, data: Inputs, plan: Plan) -> None:
+        shift = data.shift
+        if plan.shift != shift.id or data.store.id != shift.store:
+            raise RuleError("План другой смены")
+        loads = {item.id: item for item in plan.loads}
+        for batch in data.balance.batches.values():
+            if batch.load.id not in loads:
+                raise RuleError("Начатую партию нельзя удалить")
+            current = loads[batch.load.id]
+            actual = batch.load.model_copy(update={"start": batch.started})
+            if current not in (batch.load, actual):
+                raise RuleError("Начатую партию нельзя переместить")
+            loads[current.id] = actual
+        ovens = {o.id: o for o in shift.ovens}
+        by_oven: dict[str, list[Load]] = defaultdict(list)
+        counts: Counter[str] = Counter()
+        labor_events: Counter[datetime] = Counter()
+        supply: dict[str, list[list]] = defaultdict(list)
+        for lot in data.balance.lots.values():
+            if lot.expires > data.as_of:
+                supply[lot.sku].append([data.as_of, lot.expires, lot.shelf])
+        for item in loads.values():
+            sku = item.card.sku
+            oven = ovens.get(item.oven)
+            started = data.balance.batches.get(item.id)
+            if not oven or (not oven.available and not started):
+                raise RuleError(f"Недоступна печь {item.oven}")
+            if not started:
+                if (
+                    item.card != data.cards.get(sku)
+                    or not item.card.approved
+                    or item.prep < item.card.valid_from
+                ):
+                    raise RuleError("Выберите действующую утверждённую карту")
+                if (
+                    item.prep < max(shift.start, data.as_of - timedelta(minutes=5))
+                    or item.ready >= shift.end
+                ):
+                    raise RuleError("Операции выходят за доступное время смены")
+                if item.start.minute % 5 or item.start.second or item.start.microsecond:
+                    raise RuleError("Начало должно совпадать с пятиминутным интервалом")
+            if item.trays > oven.trays or item.card.temperature not in oven.temperatures:
+                raise RuleError("Вместимость или режим печи не подходят")
+            counts[sku] += item.units
+            if counts[sku] > shift.blanks.get(sku, 0):
+                raise RuleError(f"Недостаточно заготовок для {item.card.name}")
+            by_oven[oven.id].append(item)
+            for at in labor(item):
+                if at >= data.as_of:
+                    labor_events[at] += 1
+            if not started or started.yielded is None:
+                supply[sku].append([item.ready, item.expires, item.units])
+        for oven_id, items in by_oven.items():
+            for a, b in pairwise(sorted(items, key=lambda v: v.start)):
+                setup = ovens[oven_id].setup if a.card.temperature != b.card.temperature else 0
+                if b.start < a.finish + timedelta(minutes=setup):
+                    raise RuleError(f"Печь {oven_id} занята или не успевает сменить режим")
+        for at in labor_events:
+            people = sum(person.people for person in shift.staff if person.start <= at < person.end)
+            used = sum(n for t, n in labor_events.items() if at - timedelta(minutes=5) < t <= at)
+            if used > people:
+                raise RuleError("Недостаточно сотрудников для одновременных операций")
+        for sku, groups in supply.items():
+            for at in {g[0] for g in groups}:
+                quantity = sum(units for ready, expires, units in groups if ready <= at < expires)
+                if quantity > shift.shelf_limit.get(sku, 0):
+                    raise RuleError(f"Превышена вместимость витрины для {sku}")
+        for order in sorted(shift.reserves, key=lambda r: r.due):
+            if order.due < data.as_of:
+                continue
+            need = order.units
+            for portion in sorted(supply[order.sku], key=lambda g: g[1]):
+                if portion[0] <= order.due < portion[1]:
+                    take = min(need, portion[2])
+                    portion[2] -= take
+                    need -= take
+            if need:
+                raise RuleError(
+                    f"Не обеспечен предзаказ {order.id}. Проверьте печь и время готовности"
+                )

@@ -139,6 +139,40 @@ class PgUnit:
             (*self.scope, Jsonb(store.model_dump(mode="json"))),
         )
 
+    def reconcile_pos(self, shift: str) -> None:
+        self.db.execute(
+            "UPDATE shifts SET complete_to=%s,generation=generation+1 WHERE network=%s AND store=%s AND id=%s",
+            (self.ctx.now, *self.scope, shift),
+        )
+
+    def list_shifts(self) -> list[Shift]:
+        return [
+            Shift.model_validate(row[0])
+            for row in self.db.execute(
+                "SELECT body FROM shifts WHERE network=%s AND store=%s ORDER BY (body->>'start')::timestamptz DESC",
+                self.scope,
+            )
+        ]
+
+    def revise_shift(self, shift: Shift, expected: int) -> None:
+        if not self.db.execute(
+            """
+            UPDATE shifts SET body=%s,generation=generation+1 WHERE network=%s AND store=%s AND id=%s
+            AND generation=%s AND closed_at IS NULL RETURNING generation
+        """,
+            (Jsonb(shift.model_dump(mode="json")), *self.scope, shift.id, expected),
+        ).fetchone():
+            raise Conflict("Ресурсы изменились. Обновите смену")
+
+    def list_cards(self) -> list[Card]:
+        return [
+            Card.model_validate(row[0])
+            for row in self.db.execute(
+                "SELECT body FROM cards WHERE network=%s AND store=%s ORDER BY sku,revision DESC",
+                self.scope,
+            )
+        ]
+
     def add_shift(self, shift: Shift) -> None:
         if not self.db.execute(
             "INSERT INTO shifts(network,store,id,body) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id",
