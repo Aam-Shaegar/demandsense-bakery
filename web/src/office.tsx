@@ -342,6 +342,7 @@ type ExchangeInfo = {
   }[];
   mappings: { code: string; unit: string; sku: string; factor: number }[];
   complete_to: string | null;
+  cash_paused: boolean;
 };
 export function Exchange(p: PanelProps) {
   const { store, shift, cards } = p.work.view.data;
@@ -384,6 +385,11 @@ export function Exchange(p: PanelProps) {
           )}
         </div>
       </div>
+      {rows.cash_paused && (
+        <div role="alert" className="notice">
+          После задержки нужна ручная сверка кассы старшим смены.
+        </div>
+      )}
       <div className="metrics card">
         <Metric
           name="Касса проверена до"
@@ -462,7 +468,7 @@ export function Exchange(p: PanelProps) {
               </thead>
               <tbody>
                 {rows.jobs.map((j) => (
-                  <tr key={j.id}>
+                  <tr key={j.kind + "/" + j.id}>
                     <td>
                       {j.kind === "account"
                         ? (j.body.kind === "production"
@@ -475,7 +481,13 @@ export function Exchange(p: PanelProps) {
                           " шт."
                         : j.kind === "replan"
                           ? "Пересчёт"
-                          : j.kind}
+                          : j.kind === "catalogue"
+                            ? "Справочники 1С"
+                            : j.kind === "feedback"
+                              ? "Итоги для обучения"
+                              : j.kind === "receipts"
+                                ? "Чеки"
+                                : j.kind}
                     </td>
                     <td title={j.id}>{j.id.slice(0, 12)}</td>
                     <td>{j.attempts}</td>
@@ -483,7 +495,7 @@ export function Exchange(p: PanelProps) {
                       {j.done
                         ? "Завершено"
                         : j.error
-                          ? "Ошибка доставки"
+                          ? "Ошибка · " + j.error
                           : "Ожидание"}
                     </td>
                     <td>

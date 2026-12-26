@@ -81,6 +81,7 @@ class Current(Entity):
     cards: dict[Id, Card]
     balance: Balance
     unresolved: int
+    cash_paused: bool = False
 
 
 class Frame(Entity):

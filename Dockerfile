@@ -30,3 +30,9 @@ COPY ds/resources.py ds/inference.py ds/
 USER 10001:10001
 EXPOSE 8100
 CMD ["uvicorn","ds.inference:api","--factory","--host","0.0.0.0","--port","8100","--no-access-log","--no-proxy-headers"]
+FROM dependencies AS app-deps
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --extra http --extra app --no-install-project
+FROM node:26.3.1-slim AS web-deps
+WORKDIR /app/web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-fund --no-audit --ignore-scripts

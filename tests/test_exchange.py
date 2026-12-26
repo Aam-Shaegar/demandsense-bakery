@@ -115,11 +115,15 @@ def test_pos_mapping_revisions_and_empty_tick(pg, objects):
         )
     correction = line.model_copy(update={"revision": 2, "kind": "cancel"})
     assert pos.execute(ctx, "day", ReceiptFile(complete_to=NOW, lines=(correction,)))["sold"] == 0
-    fresh = who("admin", 16)
+    fresh = who("admin", 15)
     pos.execute(fresh, "day", ReceiptFile(complete_to=fresh.now, lines=()))
     with pg(fresh) as tx:
         check_feeds(tx.inputs("day"))
         assert tx.inputs("day").complete_to == fresh.now
+    stale = who("admin", 31)
+    pos.execute(stale, "day", ReceiptFile(complete_to=stale.now, lines=()))
+    with pg(stale) as tx, pytest.raises(Conflict, match="Касса"):
+        check_feeds(tx.inputs("day"))
     with pytest.raises(ValidationError):
         Line.model_validate(line.model_dump() | {"buyer": "ignored"})
 

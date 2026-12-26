@@ -225,7 +225,9 @@ export function PlanDay(p: PanelProps) {
   const delayed =
     p.now >= date(shift.start) &&
     !balance.closed &&
-    (!data.complete_to || p.now - date(data.complete_to) > 900000);
+    (data.cash_paused ||
+      !data.complete_to ||
+      p.now - date(data.complete_to) > 900000);
   const first = date(shift.start);
   const width = date(shift.end) - first;
   const zoom = width / 60000;

@@ -86,7 +86,11 @@ def check_feeds(data: Inputs) -> None:
     if data.shift.start <= data.as_of:
         if data.store.daily_only:
             raise RuleError("Суточные итоги позволяют рассчитать только будущую смену")
-        if not data.complete_to or data.as_of - data.complete_to > timedelta(minutes=15):
+        if (
+            data.cash_paused
+            or not data.complete_to
+            or data.as_of - data.complete_to > timedelta(minutes=15)
+        ):
             raise Conflict("Касса отстаёт более чем на 15 минут. Нужна сверка")
     if data.balance.conflicts or data.unresolved:
         raise Conflict("Разберите расхождения смены")
@@ -114,6 +118,21 @@ class ReplanShift(PlanService):
             data = tx.inputs(shift, lock=True)
             if previous := tx.plans.calculated(shift, operation):
                 return previous
+            if (
+                not data.store.daily_only
+                and not data.balance.closed
+                and data.shift.contains(ctx.now)
+                and ctx.now - (data.complete_to or data.shift.start) > timedelta(minutes=15)
+                and not data.cash_paused
+            ):
+                tx.pause_cash(shift)
+                tx.audit(
+                    "cash_delay",
+                    shift,
+                    {"complete": data.complete_to.isoformat() if data.complete_to else None},
+                )
+                tx.commit()
+                raise Conflict("Касса отстаёт более чем на 15 минут. Нужна сверка")
             check_feeds(data)
             query = self.snapshots.freeze(ctx, tx, data)
             tx.commit()

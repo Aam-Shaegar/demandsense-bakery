@@ -107,6 +107,9 @@ class Memory:
             }
         )
 
+    def pause_cash(self, shift):
+        self.state = self.state.model_copy(update={"cash_paused": True})
+
     def balance(self, shift, balance):
         self.state = self.state.model_copy(update={"balance": balance})
 

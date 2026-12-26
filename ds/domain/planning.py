@@ -90,6 +90,7 @@ class Inputs(Entity):
     balance: Balance
     complete_to: Instant | None
     unresolved: Count = 0
+    cash_paused: bool = False
 
     @property
     def fixed(self) -> tuple[Load, ...]:

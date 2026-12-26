@@ -158,6 +158,7 @@ class Desk:
                 raise Conflict("Требуется открытая смена, завершённая сверка строк и причина")
             tx.reconcile_pos(shift)
             tx.audit("manual_check", shift, {"reason": reason})
+            tx.enqueue("replan", f"resume-{shift}-{data.generation}", {"shift": shift})
             tx.commit()
 
     def cards(self, ctx: Context) -> list[Card]:
@@ -197,6 +198,7 @@ class Desk:
         with self.transactions(ctx) as tx:
             return {
                 "complete_to": tx.inputs(shift).complete_to,
+                "cash_paused": tx.inputs(shift).cash_paused,
                 "mappings": tx.exchange.mappings(),
                 "issues": tx.exchange.pending(shift),
                 "jobs": tx.exchange.recent(),

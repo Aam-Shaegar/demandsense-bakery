@@ -13,7 +13,14 @@ from ds.domain.events import Balance, Event, replay
 from ds.domain.observations import Sample, Signal
 from ds.domain.planning import Inputs, SavedForecast
 from ds.repository.exchange import PgExchange
-from ds.service.ports import Context, EventRepository, ExchangeRepository, PlanRepository
+from ds.repository.metrics import PgMetrics
+from ds.service.ports import (
+    Context,
+    EventRepository,
+    ExchangeRepository,
+    Measurements,
+    PlanRepository,
+)
 
 
 class PgEventRepository:
@@ -143,6 +150,7 @@ class PgUnit:
         self.db = db
         self.ctx = ctx
         self.scope = (ctx.network, ctx.store)
+        self.metrics: Measurements = PgMetrics(db, ctx)
         self.exchange: ExchangeRepository = PgExchange(db, ctx)
         self.events: EventRepository = PgEventRepository(db, self.scope)
         self.plans: PlanRepository = PgPlanRepository(db, ctx)
@@ -161,9 +169,15 @@ class PgUnit:
             (*self.scope, Jsonb(store.model_dump(mode="json"))),
         )
 
+    def pause_cash(self, shift: str) -> None:
+        self.db.execute(
+            "UPDATE shifts SET cash_paused=true,generation=generation+1 WHERE network=%s AND store=%s AND id=%s AND NOT cash_paused",
+            (*self.scope, shift),
+        )
+
     def reconcile_pos(self, shift: str) -> None:
         self.db.execute(
-            "UPDATE shifts SET complete_to=%s,generation=generation+1 WHERE network=%s AND store=%s AND id=%s",
+            "UPDATE shifts SET complete_to=%s,cash_paused=false,generation=generation+1 WHERE network=%s AND store=%s AND id=%s",
             (self.ctx.now, *self.scope, shift),
         )
 
@@ -239,7 +253,7 @@ class PgUnit:
 
     def inputs(self, shift: str, lock: bool = False) -> Inputs:
         query = sql.SQL(
-            "SELECT body,generation,revision,complete_to FROM shifts WHERE network=%s AND store=%s AND id=%s {}"
+            "SELECT body,generation,revision,complete_to,cash_paused FROM shifts WHERE network=%s AND store=%s AND id=%s {}"
         ).format(sql.SQL("FOR UPDATE" if lock else ""))
         row = self.db.execute(query, (*self.scope, shift)).fetchone()
         if not row:
@@ -252,6 +266,7 @@ class PgUnit:
             generation=row[1],
             revision=row[2],
             complete_to=row[3],
+            cash_paused=row[4],
             unresolved=len(self.exchange.pending(shift)),
             approved=self.plans.get(shift, approved=True),
             cards=self.cards(max(self.ctx.now, value.start)),

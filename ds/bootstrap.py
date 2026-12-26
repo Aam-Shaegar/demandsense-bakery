@@ -29,6 +29,7 @@ from ds.service.closing import CloseShift, Review
 from ds.service.desk import Desk
 from ds.service.exchange import CashRegister, CatalogueImport, Jobs
 from ds.service.forecast import WithSeasonal
+from ds.service.metrics import Monitoring
 from ds.service.observations import Feedback
 from ds.service.plans import ApprovePlan, ReplanShift
 from ds.service.ports import Clock, ForecastPort
@@ -41,6 +42,17 @@ def verify_otp(secret: str, code: str, at: datetime) -> bool:
     return pyotp.TOTP(secret).verify(code, for_time=at)
 
 
+def planning(db: Postgres, objects: S3, forecast: ForecastPort) -> ReplanShift:
+    validator = PlanValidator()
+    return ReplanShift(
+        db,
+        validator,
+        SnapshotBuilder(objects),
+        WithSeasonal(forecast, db, objects),
+        Planner(search, validator),
+    )
+
+
 def services(
     db: Postgres,
     objects: S3,
@@ -51,16 +63,9 @@ def services(
 ) -> Services:
     validator = PlanValidator()
     return Services(
-        replan=ReplanShift(
-            db,
-            validator,
-            SnapshotBuilder(objects),
-            WithSeasonal(forecast, db, objects),
-            Planner(search, validator),
-        )
-        if forecast
-        else None,
+        replan=planning(db, objects, forecast) if forecast else None,
         feedback=Feedback(db),
+        metrics=Monitoring(db),
         access=Access(accounts, PgSessions(db.pool), clock, verify_otp, local),
         desk=Desk(db),
         plans=ApprovePlan(db, validator),

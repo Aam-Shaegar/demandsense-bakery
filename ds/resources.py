@@ -1,5 +1,5 @@
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -12,8 +12,15 @@ from ds.transport.common import error_body
 
 
 class UtcClock:
+    def __init__(self) -> None:
+        self.offset = timedelta()
+        if local_profile() and os.environ.get("DS_TRAINING_EPOCH"):
+            self.offset = datetime(2026, 9, 10, 13, tzinfo=UTC) - datetime.fromisoformat(
+                os.environ["DS_TRAINING_EPOCH"]
+            )
+
     def now(self) -> datetime:
-        return datetime.now(UTC)
+        return datetime.now(UTC) + self.offset
 
 
 def local_profile() -> bool:

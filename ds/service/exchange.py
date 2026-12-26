@@ -1,3 +1,4 @@
+from datetime import timedelta
 from hashlib import sha256
 
 from ds.domain.bakery import Conflict, RuleError
@@ -21,8 +22,25 @@ class CashRegister:
         self.transactions = transactions
         self.objects = objects
 
-    def execute(self, ctx: Context, shift: str, upload: ReceiptFile) -> dict:
+    def defer(self, ctx: Context, shift: str, upload: ReceiptFile) -> str:
         ctx.require("integration", "admin")
+        with self.transactions(ctx) as tx:
+            data = tx.inputs(shift)
+            if (
+                data.balance.closed
+                or upload.complete_to > ctx.now
+                or not data.shift.start <= upload.complete_to <= data.shift.end
+            ):
+                raise Conflict("Проверьте смену и время выгрузки")
+            key, digest = archive(ctx, self.objects, upload.model_dump(mode="json"))
+            job = sha256(f"{shift}/{digest}".encode()).hexdigest()
+            tx.enqueue("receipts", job, {"shift": shift, "key": key, "digest": digest})
+            tx.audit("upload", shift, {"job": job})
+            tx.commit()
+            return job
+
+    def execute(self, ctx: Context, shift: str, upload: ReceiptFile) -> dict:
+        ctx.require("integration", "admin", "worker")
         with self.transactions(ctx) as tx:
             data = tx.inputs(shift, lock=True)
             if data.balance.closed:
@@ -84,6 +102,24 @@ class CashRegister:
                 "digest": digest,
                 "sold": balance.sold,
             }
+            if (
+                not data.store.daily_only
+                and data.complete_to
+                and ctx.now - data.complete_to > timedelta(minutes=15)
+                and not data.cash_paused
+            ):
+                tx.pause_cash(shift)
+                tx.audit("cash_delay", shift, {"complete": data.complete_to.isoformat()})
+            if (
+                accepted
+                and not unmatched
+                and not data.store.daily_only
+                and any(
+                    data.balance.on_shelf(sku, ctx.now) > 0 and balance.on_shelf(sku, ctx.now) == 0
+                    for sku in data.cards
+                )
+            ):
+                tx.enqueue("replan", "sale-" + digest, {"shift": shift})
             tx.audit("pos", shift, result)
             tx.commit()
             return result
@@ -104,7 +140,7 @@ class CatalogueImport:
         self.objects = objects
 
     def execute(self, ctx: Context, shift: str, upload: Catalogue) -> Balance:
-        ctx.require("admin", "integration")
+        ctx.require("admin", "integration", "worker")
         if upload.store != ctx.store:
             raise RuleError("Данные другой точки")
         with self.transactions(ctx) as tx:

@@ -160,6 +160,7 @@ export type View = {
     cards: Record<string, Card>;
     balance: Balance;
     complete_to: string | null;
+    cash_paused: boolean;
     unresolved: number;
   };
   latest: Plan | null;

@@ -25,6 +25,7 @@ from ds.service.actions import Action, RecordBatchAction
 from ds.service.closing import CloseRequest, CloseShift, Review
 from ds.service.desk import Desk, Resources
 from ds.service.exchange import CashRegister, CatalogueImport, Jobs
+from ds.service.metrics import Monitoring
 from ds.service.observations import Feedback
 from ds.service.plans import ApprovePlan, ReplanShift
 from ds.service.ports import Context
@@ -43,6 +44,7 @@ class Services:
     erp: CatalogueImport
     jobs: Jobs
     feedback: Feedback
+    metrics: Monitoring
     ready: Callable[[], bool]
     replan: ReplanShift | None = None
 
@@ -232,7 +234,9 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
         s.jobs.retry(ctx, key)
 
     @app.post("/api/v1/shifts/{id}/receipts")
-    def pos(ctx: Ctx, id: Id, value: ReceiptFile):
+    def pos(ctx: Ctx, id: Id, value: ReceiptFile, deferred: bool = False):
+        if deferred:
+            return {"job": s.cash.defer(ctx, id, value)}
         return s.cash.execute(ctx, id, value)
 
     @app.post("/api/v1/shifts/{id}/reconcile", status_code=204)
@@ -242,6 +246,10 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     @app.post("/api/v1/shifts/{id}/catalogue")
     def catalogue(ctx: Ctx, id: Id, value: Catalogue):
         return s.erp.execute(ctx, id, value)
+
+    @app.get("/api/v1/operations")
+    def operations(ctx: Ctx):
+        return s.metrics.overview(ctx)
 
     @app.get("/api/v1/network")
     def network(user: User):
