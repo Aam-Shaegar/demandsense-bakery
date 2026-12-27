@@ -1,6 +1,6 @@
 {
   "name": "demandsense-counter",
-  "version": "1.0.0-rc.1",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -22,6 +22,7 @@
   "dependencies": {
     "@fontsource-variable/golos-text": "6.0.0",
     "lucide-react": "1.96.0",
+    "qrcode.react": "4.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   }

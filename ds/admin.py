@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -16,11 +17,13 @@ from ds.adapters.objects import S3
 from ds.domain.access import Account
 from ds.domain.bakery import Conflict, Missing
 from ds.domain.tenancy import Network, Tenant
+from ds.installation import initialize, wait_storage
+from ds.repository.company import PgDirectory
 from ds.repository.lifecycle import maintenance
 from ds.repository.migrate import migrate
 from ds.repository.objects import inventory
 from ds.repository.postgres import Postgres
-from ds.resources import UtcClock, connection, local_profile, object_store
+from ds.resources import UtcClock, connection, local_profile, object_store, secret
 from ds.service.access import fingerprint
 from ds.service.lifecycle import Order, capture, remove
 from ds.service.ports import Context, Transactions
@@ -109,6 +112,16 @@ def execute(args: argparse.Namespace) -> dict:
         return issue(read(args.input), args.out)
     dsn = connection()
     now = UtcClock().now()
+    if mode in {"initialize", "enroll", "recover"}:
+        digest = secret("DS_INVITE")
+        if not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Нужен отпечаток одноразового приглашения")
+        if mode == "initialize":
+            initialize()
+            wait_storage()
+        with closing(Postgres(dsn)) as db:
+            scope = PgDirectory(db.pool, os.environ["DS_COMPANY"])
+            return {"issued": scope.provision(digest, now, rotate=mode == "recover")}
     if mode == "migrate":
         return {"applied": migrate(dsn)}
     if mode == "onboard":
@@ -152,7 +165,8 @@ def main() -> None:
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("migrate")
+    for mode in ("migrate", "initialize", "enroll", "recover"):
+        commands.add_parser(mode)
     for mode in ("onboard", "issue", "pause", "export", "erase", "revoke", "verify", "mirror"):
         cmd = commands.add_parser(mode)
         if mode in ("onboard", "issue"):

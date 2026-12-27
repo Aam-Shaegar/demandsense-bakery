@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import httpx
 from pydantic import ValidationError
 
@@ -17,6 +19,7 @@ class ForecastHttp:
         credentials: dict[tuple[str, str], str],
         local: bool = False,
         transport: httpx.BaseTransport | None = None,
+        load: Callable[[], dict[tuple[str, str], str]] | None = None,
     ):
         self.client = httpx.Client(
             base_url=address(endpoint, local),
@@ -28,11 +31,18 @@ class ForecastHttp:
         self.db = db
         self.objects = objects
         self.credentials = credentials
+        self.load = load
+
+    def refresh(self) -> None:
+        if self.load:
+            self.credentials = self.load()
 
     def close(self) -> None:
         self.client.close()
 
     def predict(self, ctx: Context, query: ForecastQuery) -> tuple[Forecast, Paths]:
+        if (ctx.network, ctx.store) not in self.credentials:
+            self.refresh()
         credential = self.credentials.get((ctx.network, ctx.store))
         if not credential or ctx.store != query.store_id:
             raise Denied("Нет подключения прогноза для этой точки")

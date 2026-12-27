@@ -111,6 +111,7 @@ def test_container_sources_are_frozen():
         "Dockerfile",
         "tools/local_test.py",
         "deploy/compose.yaml",
+        "deploy/company.yaml",
         "deploy/drill.yaml",
         ".github/workflows/check.yml",
     )

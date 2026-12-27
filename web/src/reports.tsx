@@ -5,9 +5,15 @@ import type { PanelProps } from "./types";
 import { Dialog, Empty } from "./ui";
 
 export function useRows<T>(path: string, p: PanelProps) {
+  return useStoreData<T>(path, p.work.view.data.store.id, p.work.synced);
+}
+export function useStoreData<T>(
+  path: string,
+  id: string,
+  synced: number | string,
+) {
   const [rows, setRows] = useState<T>();
   const [error, setError] = useState("");
-  const id = p.work.view.data.store.id;
   useEffect(() => {
     let live = true;
     setError("");
@@ -22,7 +28,7 @@ export function useRows<T>(path: string, p: PanelProps) {
     return () => {
       live = false;
     };
-  }, [id, path, p.work.synced]);
+  }, [id, path, synced]);
   return { rows, error };
 }
 export function Wait({ error }: { error: string }) {

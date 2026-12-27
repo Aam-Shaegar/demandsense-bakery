@@ -1,0 +1,121 @@
+x-runtime: &runtime
+  init: true
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "5"}
+  read_only: true
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+x-env: &env
+  DS_PROFILE: development
+  DS_COMPANY: ${DS_INSTANCE:?}
+  DS_S3_ENDPOINT: http://objects:8333
+  S3_BUCKET: bakery-company
+  AWS_SHARED_CREDENTIALS_FILE: /run/secrets/aws
+  AWS_EC2_METADATA_DISABLED: "true"
+x-app: &app
+  <<: *env
+  DS_DATABASE_FILE: /run/secrets/app
+  DS_ML_URL: http://forecast:8100
+x-ready: &ready
+  interval: 3s
+  timeout: 7s
+  retries: 20
+  start_period: 5s
+services:
+  db:
+    restart: unless-stopped
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_DB: bakery
+      POSTGRES_PASSWORD_FILE: /run/secrets/owner_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes: [database:/var/lib/postgresql]
+    secrets: [owner_password]
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "bakery"]
+  objects:
+    restart: unless-stopped
+    image: chrislusf/seaweedfs:4.48@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d
+    command: ["mini", "-dir=/data"]
+    env_file: ["${DS_LOCAL_DIR:?}/storage.env"]
+    volumes: [blobs:/data]
+  prepare:
+    <<: *runtime
+    restart: "no"
+    image: demandsense/admin:company
+    build: {context: .., target: admin}
+    command: ["initialize"]
+    depends_on:
+      db: {condition: service_healthy}
+      objects: {condition: service_started}
+    environment:
+      <<: *env
+      DS_INVITE_FILE: /run/secrets/invite
+      DS_OWNER_FILE: /run/secrets/owner
+      DS_DATABASE_FILE: /run/secrets/app
+    secrets: [owner, app, forecast, training, aws, invite]
+  forecast:
+    <<: *runtime
+    image: demandsense/forecast:company
+    build: {context: .., target: forecast}
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+    environment:
+      <<: *env
+      DS_DATABASE_FILE: /run/secrets/forecast
+    secrets: [forecast, aws]
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health/ready',timeout=4)"]
+  api:
+    <<: *runtime
+    image: demandsense/api:company
+    build: {context: .., target: api}
+    depends_on:
+      forecast: {condition: service_healthy}
+    environment:
+      <<: *app
+    secrets: [app, aws]
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready',timeout=4)"]
+  worker:
+    <<: *runtime
+    image: demandsense/api:company
+    command: ["python", "-m", "ds.worker"]
+    depends_on:
+      api: {condition: service_healthy}
+    environment:
+      <<: *app
+      DS_API_URL: http://api:8000
+    secrets: [app, aws]
+  web:
+    <<: *runtime
+    image: demandsense/web:company
+    build: {context: .., target: web}
+    depends_on:
+      api: {condition: service_healthy}
+    networks: [default, edge]
+    ports: ["127.0.0.1:${DS_COMPANY_PORT:-18732}:8080"]
+    healthcheck:
+      <<: *ready
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health/ready"]
+networks:
+  edge:
+  default:
+    internal: true
+volumes:
+  database:
+  blobs:
+secrets:
+  owner_password: {file: "${DS_LOCAL_DIR:?}/owner_password"}
+  owner: {file: "${DS_LOCAL_DIR:?}/owner"}
+  app: {file: "${DS_LOCAL_DIR:?}/app"}
+  forecast: {file: "${DS_LOCAL_DIR:?}/forecast"}
+  training: {file: "${DS_LOCAL_DIR:?}/training"}
+  aws: {file: "${DS_LOCAL_DIR:?}/aws"}
+  invite: {file: "${DS_LOCAL_DIR:?}/invite"}

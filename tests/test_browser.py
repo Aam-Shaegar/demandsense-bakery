@@ -89,3 +89,42 @@ def test_first_shift(database, objects):
             assert only.start == ANCHOR + timedelta(hours=16)
             assert only.blanks == {"croissant": 24}
             assert tx.inputs(only.id).store.id == "s8"
+
+
+@pytest.mark.skipif(
+    os.getenv("DS_BROWSER") != "1", reason="Включите DS_BROWSER=1 для настройки компании"
+)
+def test_company_onboarding(database, objects, tmp_path):
+    import sys
+    from secrets import token_urlsafe
+
+    from ds.repository.company import PgDirectory
+    from ds.resources import UtcClock
+    from ds.service.access import fingerprint
+
+    with closing(Postgres(database)) as db:
+        directory = PgDirectory(db.pool, "alpha")
+        clock = UtcClock()
+        code = token_urlsafe(36)
+        directory.provision(fingerprint(code), clock.now())
+        invitation = tmp_path / "invitation.txt"
+        invitation.write_text(code)
+        app = create_api(services(db, objects, [], clock, True, directory=directory))
+        app.mount("/", StaticFiles(directory="web/dist", html=True))
+        with serve(app) as url:
+            subprocess.run(
+                ["npm", "--prefix", "web", "test"],
+                env=os.environ
+                | {
+                    "DS_URL": url,
+                    "DS_PREVIEW": str(Path("artifacts/preview").resolve()),
+                    "DS_PYTHON": sys.executable,
+                    "DS_ENROLL": str(invitation),
+                },
+                check=True,
+                timeout=140,
+            )
+        assert len(directory.keys()) == 2
+        with db(context(network="alpha", store="main")) as tx:
+            (current,) = tx.list_shifts()
+            assert current.blanks == {"bread-01": 48} and len(current.ovens) == 2

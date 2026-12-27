@@ -36,7 +36,7 @@ def accounting() -> dict:
         "openapi": "3.1.0",
         "info": {
             "title": "DemandSense. Контракт HTTP-сервиса учётной базы",
-            "version": "1.0.0-rc.1",
+            "version": "1.1.0",
         },
         "components": {
             "schemas": components,

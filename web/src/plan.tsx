@@ -535,7 +535,13 @@ export function PlanDay(p: PanelProps) {
           </div>
         </div>
         {mode === "timeline" ? (
-          <div className="scroll" ref={scroll}>
+          <div
+            className="scroll"
+            tabIndex={0}
+            role="region"
+            aria-label="График работы печей"
+            ref={scroll}
+          >
             <div
               className="timeline"
               style={{ minWidth: Math.max(630, zoom * 5.12 + 125) }}
@@ -649,7 +655,12 @@ export function PlanDay(p: PanelProps) {
             </div>
           </div>
         ) : (
-          <div className="scroll">
+          <div
+            className="scroll"
+            tabIndex={0}
+            role="region"
+            aria-label="Таблица плана"
+          >
             <table>
               <thead>
                 <tr>
@@ -1022,7 +1033,12 @@ export function PlanDay(p: PanelProps) {
           {candidates.length > 0 && (
             <>
               <h3>Варианты выпуска</h3>
-              <div className="scroll">
+              <div
+                className="scroll"
+                tabIndex={0}
+                role="region"
+                aria-label="Таблица плана"
+              >
                 <table className="options">
                   <thead>
                     <tr>

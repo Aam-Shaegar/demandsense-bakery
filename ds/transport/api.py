@@ -12,14 +12,28 @@ from pydantic import Field, SecretStr
 from ds.domain.access import Account, Unauthorized
 from ds.domain.bakery import (
     Card,
+    Denied,
     Entity,
     Id,
     Label,
     Load,
+    Missing,
     Plan,
     Shift,
 )
 from ds.domain.billing import Charge, Terms
+from ds.domain.company import (
+    OWNER,
+    Activation,
+    Appointment,
+    Brand,
+    Directory,
+    Enrollment,
+    Invitation,
+    Invite,
+    Location,
+    Schedule,
+)
 from ds.domain.events import Balance, Check, Opening
 from ds.domain.exchange import Catalogue, Mapping, ReceiptFile
 from ds.domain.observations import Signal
@@ -28,6 +42,7 @@ from ds.domain.releases import Deployment
 from ds.service.access import Access
 from ds.service.actions import RecordBatchAction, TabletAction
 from ds.service.closing import CloseRequest, CloseShift, Review
+from ds.service.company import Company
 from ds.service.desk import Desk, Resources
 from ds.service.exchange import CashRegister, CatalogueImport, Jobs
 from ds.service.metrics import Monitoring
@@ -57,6 +72,7 @@ class Services:
     rollout: Rollout
     ready: Callable[[], bool]
     replan: ReplanShift | None = None
+    company: Company | None = None
 
 
 class Login(Entity):
@@ -110,7 +126,7 @@ def expected(if_match: Annotated[str | None, Header()] = None) -> int:
 def create_api(s: Services, lifespan=None) -> FastAPI:
     app = FastAPI(
         title="DemandSense",
-        version="1.0.0-rc.1",
+        version="1.1.0",
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
@@ -150,7 +166,12 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
 
     @app.get("/api/v1/info", response_model=views.Information)
     def info():
-        return {"training": s.access.local, "automatic": s.replan is not None}
+        return {
+            "training": s.access.training,
+            "automatic": s.replan is not None,
+            "company": bool(s.company),
+            "initial": bool(s.company and not s.company.brand()),
+        }
 
     @app.post("/api/v1/sessions", response_model=views.Session)
     def login(value: Login, request: Request, response: Response):
@@ -179,11 +200,61 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     def me(user: User):
         return {
             "actor": user.actor,
+            "brand": s.company.brand() if s.company else None,
+            "owner": bool(s.company and user.actor == OWNER),
             "roles": user.roles,
             "network": user.network,
             "now": s.access.clock.now(),
             "stores": [s.desk.summary(s.access.context(user, store)) for store in user.stores],
         }
+
+    def company() -> Company:
+        if not s.company:
+            raise Denied("Управление компанией отключено")
+        return s.company
+
+    @app.post("/api/v1/enrollment")
+    def enroll(value: Invitation, request: Request) -> Enrollment:
+        s.access.limit("enrollment", request.client.host if request.client else "unknown", 10)
+        return company().begin(value.invitation.get_secret_value(), s.access.clock.now())
+
+    @app.post("/api/v1/enrollment/activate", response_model=views.Session)
+    def activate(value: Activation, request: Request, response: Response):
+        s.access.limit("activation", request.client.host if request.client else "unknown", 10)
+        company().activate(value, s.access.clock.now())
+        return login(Login(credential=value.credential, code=value.code), request, response)
+
+    @app.get("/api/v1/company")
+    def directory(ctx: Ctx) -> Directory:
+        return company().get(ctx)
+
+    @app.get("/api/v1/schedule")
+    def schedule(ctx: Ctx) -> Schedule:
+        ctx.require("manager", "admin")
+        result = company().db.schedule(ctx.store)
+        if not result:
+            raise Missing("Нет шаблона точки")
+        return result
+
+    @app.put("/api/v1/company", status_code=204)
+    def update_brand(ctx: Ctx, previous: Version, value: Brand):
+        company().change(ctx, previous, value)
+
+    @app.post("/api/v1/company/locations", status_code=204)
+    def add_location(ctx: Ctx, previous: Version, value: Location):
+        company().change(ctx, previous, value, True)
+
+    @app.put("/api/v1/company/locations", status_code=204)
+    def edit_location(ctx: Ctx, previous: Version, value: Location):
+        company().change(ctx, previous, value)
+
+    @app.post("/api/v1/company/invitations", status_code=201)
+    def invite(ctx: Ctx, previous: Version, value: Appointment) -> Invite:
+        return company().invite(ctx, previous, value)
+
+    @app.delete("/api/v1/company/members/{id}", status_code=204)
+    def revoke(ctx: Ctx, previous: Version, id: Id):
+        company().revoke(ctx, previous, id)
 
     @app.post("/api/v1/shifts", status_code=201)
     def create_shift(ctx: Ctx, value: Shift) -> Shift:

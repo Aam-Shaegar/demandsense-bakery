@@ -12,6 +12,7 @@ x-restricted: &restricted
     options: {max-size: "10m", max-file: "5"}
 x-base: &base
   DS_PROFILE: hosted
+  DS_COMPANY: ${DS_COMPANY:-}
   DS_S3_ENDPOINT: ${DS_S3_ENDPOINT:?}
   S3_BUCKET: ${S3_BUCKET:?}
   DS_CA_FILE: /run/secrets/ca
@@ -85,6 +86,19 @@ services:
       DS_TRAINING_JOBS: /run/secrets/jobs
       AWS_SHARED_CREDENTIALS_FILE: /run/secrets/training_storage
     secrets: [ca, training, training_storage, jobs]
+  enroll:
+    <<: *restricted
+    restart: "no"
+    profiles: [maintenance]
+    image: demandsense/admin:${DS_API_TAG:?}
+    command: ["enroll"]
+    environment:
+      DS_PROFILE: hosted
+      DS_COMPANY: ${DS_COMPANY:-}
+      DS_DATABASE_FILE: /run/secrets/app
+      DS_INVITE_FILE: /run/secrets/invite
+      PGSSLROOTCERT: /run/secrets/ca
+    secrets: [ca, app, invite]
   migrate:
     <<: *restricted
     restart: "no"
@@ -97,6 +111,7 @@ services:
       PGSSLROOTCERT: /run/secrets/ca
     secrets: [ca, owner]
 secrets:
+  invite: {file: "${DS_SECRET_DIR:?}/invite"}
   ca: {file: "${DS_SECRET_DIR:?}/ca"}
   app: {file: "${DS_SECRET_DIR:?}/app"}
   forecast: {file: "${DS_SECRET_DIR:?}/forecast"}

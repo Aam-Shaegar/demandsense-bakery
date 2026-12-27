@@ -1,19 +1,15 @@
 import argparse
 from contextlib import closing
-from pathlib import Path
 from time import sleep
 
 import psycopg
-from botocore.exceptions import BotoCoreError, ClientError
-from psycopg import sql
-from psycopg.conninfo import conninfo_to_dict
 
 from ds.bootstrap import predictor
 from ds.demo import ANCHOR, accounts, seed_demo, trial_for_candidate
+from ds.installation import initialize, wait_storage
 from ds.ml.synthetic import history
-from ds.repository.migrate import migrate
 from ds.repository.postgres import Postgres
-from ds.resources import UtcClock, connection, local_profile, object_store, secret
+from ds.resources import UtcClock, connection, local_profile, object_store
 from ds.service.ports import Context
 from ds.service.releases import Rollout
 from ds.service.snapshots import SnapshotBuilder
@@ -26,25 +22,7 @@ def scope(store: str) -> Context:
 
 
 def provision() -> None:
-    owner = secret("DS_OWNER")
-    if conninfo_to_dict(owner)["host"] != "db" or conninfo_to_dict(owner)["dbname"] != "bakery":
-        raise ValueError("Нужна изолированная база учебного проекта")
-    print("Migrations", migrate(owner))
-    with psycopg.connect(owner) as db:
-        for role in ("app", "forecast", "training"):
-            credentials = conninfo_to_dict(Path("/run/secrets/" + role).read_text().strip())
-            name = credentials["user"]
-            if name != "bakery_" + role:
-                raise ValueError("Проверьте учётную запись сервиса")
-            if not db.execute("SELECT 1 FROM pg_roles WHERE rolname=%s", (name,)).fetchone():
-                db.execute(
-                    sql.SQL("CREATE ROLE {} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD {}").format(
-                        sql.Identifier(name), sql.Literal(credentials["password"])
-                    )
-                )
-            db.execute(
-                sql.SQL("GRANT {} TO {}").format(sql.Identifier("ds_" + role), sql.Identifier(name))
-            )
+    with psycopg.connect(initialize()) as db:
         if db.execute("SELECT 1 FROM stores WHERE network='training' LIMIT 1").fetchone():
             result = db.execute("SELECT count(*) FROM shifts WHERE network='training'").fetchone()
             if not result or result[0] < 3:
@@ -62,16 +40,7 @@ def provision() -> None:
                 if not tx.samples(ANCHOR.replace(day=1), ANCHOR):
                     tx.append_samples([r for r in rows if r.store == store])
                     tx.commit()
-    objects = object_store()
-    for attempt in range(45):
-        try:
-            objects.client.head_bucket(Bucket=objects.bucket)
-            print("Storage ready")
-            return
-        except BotoCoreError, ClientError:
-            if attempt == 44:
-                raise
-            sleep(1)
+    wait_storage()
 
 
 def activate() -> None:

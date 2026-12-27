@@ -5,6 +5,7 @@ from pydantic import Field
 
 from ds.domain.access import Role
 from ds.domain.bakery import Entity, Id, Instant, Plan, Store
+from ds.domain.company import Brand
 from ds.domain.events import Event
 from ds.domain.exchange import Line, Mapping
 from ds.domain.planning import Inputs
@@ -14,6 +15,8 @@ from ds.domain.releases import Deployment
 class Information(Entity):
     training: bool
     automatic: bool
+    company: bool = False
+    initial: bool = False
 
 
 class Session(Entity):
@@ -37,6 +40,8 @@ class Profile(Entity):
     network: Id
     now: Instant
     stores: list[Summary]
+    brand: Brand | None = None
+    owner: bool = False
 
 
 class Outcome(Entity):

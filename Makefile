@@ -64,7 +64,7 @@ capacity:
 restore-check:
 	python tools/local_test.py -s --tb=short tests/resilience.py
 
-RELEASE ?= 1.0.0-rc.1
+RELEASE ?= 1.1.0
 BUILD_REF ?= HEAD
 IMAGE_TREE := $(shell git rev-parse --verify "$(BUILD_REF)^{}")
 build_image = git archive --format=tar "$(IMAGE_TREE)" | docker build --target $(1) --label org.opencontainers.image.revision="$(IMAGE_TREE)" -t "demandsense/$(1):$(RELEASE)" -
@@ -93,3 +93,16 @@ inventory:
 	mkdir -p artifacts/sbom
 	uv export --locked --format cyclonedx1.5 --all-extras --output-file artifacts/sbom/python.cdx.json --quiet --offline > /dev/null
 	npm --prefix web sbom --offline --package-lock-only --sbom-type application --sbom-format cyclonedx > artifacts/sbom/web.cdx.json
+
+.PHONY: company company-status company-stop company-recover
+company:
+	python3 -m tools.company start
+
+company-status:
+	python3 -m tools.company status
+
+company-stop:
+	python3 -m tools.company stop
+
+company-recover:
+	python3 -m tools.company recover

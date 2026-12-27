@@ -14,7 +14,11 @@ from ds.repository.postgres import Postgres
 class UtcClock:
     def __init__(self) -> None:
         self.offset = timedelta()
-        if local_profile() and os.environ.get("DS_TRAINING_EPOCH"):
+        if (
+            local_profile()
+            and not os.environ.get("DS_COMPANY")
+            and os.environ.get("DS_TRAINING_EPOCH")
+        ):
             self.offset = datetime(2026, 9, 10, 13, tzinfo=UTC) - datetime.fromisoformat(
                 os.environ["DS_TRAINING_EPOCH"]
             )

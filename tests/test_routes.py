@@ -23,6 +23,8 @@ PUBLIC = {
     "get /health/live",
     "get /api/v1/info",
     "post /api/v1/sessions",
+    "post /api/v1/enrollment",
+    "post /api/v1/enrollment/activate",
     "delete /api/v1/sessions/current",
 }
 
@@ -46,7 +48,27 @@ def operations():
     reason = {"reason": "Проверка условий"}
     inventory = {"kind": "count", "sku": CARD.sku, "units": 0}
     upload = {"complete_to": iso, "lines": []}
+    location = {
+        "store": inputs().store.model_dump(mode="json"),
+        "schedule": {
+            "opens": "07:00",
+            "closes": "19:00",
+            "people": 2,
+            "ovens": [current.ovens[0].model_dump(mode="json")],
+        },
+    }
     return {
+        "get company": ("", None, 403),
+        "get schedule": ("", None, 403),
+        "put company": ("", {"name": "Пекарня"}, 403),
+        "post company/locations": ("", location, 403),
+        "put company/locations": ("", location, 403),
+        "post company/invitations": (
+            "",
+            {"actor": "employee", "roles": ["baker"], "stores": ["s7"]},
+            403,
+        ),
+        "delete company/members/{id}": ("", None, 403),
         "get me": (TEAM, None, 200),
         "get shifts/{id}": (TEAM, None, 200),
         "get cards": ("manager admin technologist", None, 200),
@@ -168,6 +190,11 @@ def test_http_permissions_follow_the_complete_application_schema(pg, objects, ro
         assert {f"{method} {path}" for path in spec for method in spec[path]} == PUBLIC | tracked
         for path in ("/health/live", "/health/ready", "/api/v1/info"):
             assert client.get(path).status_code == 200
+        for path in ("enrollment", "enrollment/activate"):
+            body = {"invitation": "unavailable"}
+            if path.endswith("activate"):
+                body["credential"] = "absent"
+            assert client.post("/api/v1/" + path, json=body).status_code == 403
         if role != "guest":
             login = client.post("/api/v1/sessions", json={"credential": credential})
             if user.machine:

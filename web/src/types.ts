@@ -38,6 +38,7 @@ export type Shift = ShiftRef & {
   shelf_limit: Record<string, number>;
   staff: { start: string; end: string; people: number }[];
   regular_until: string | null;
+  change_cost?: number;
 };
 export type Store = {
   id: string;
@@ -195,7 +196,10 @@ export type View = {
   events: Facts[];
   totals: Total | null;
 };
+export type Brand = { name: string; accent: string };
 export type Profile = {
+  brand?: Brand | null;
+  owner?: boolean;
   actor: string;
   roles: string[];
   network: string;
@@ -221,7 +225,12 @@ export type DisplayAction = {
   units: number;
 };
 export type Action = BatchAction | DisplayAction;
-export type Connection = { training: boolean; automatic: boolean };
+export type Connection = {
+  training: boolean;
+  automatic: boolean;
+  company?: boolean;
+  initial?: boolean;
+};
 export type Work = {
   profile: Profile;
   view: View;

@@ -16,6 +16,7 @@
 | Назначение | Пакеты | Указанные условия |
 |---|---|---|
 | Интерфейс | react, react-dom, scheduler | MIT |
+| Локальный QR-код второго фактора | qrcode.react | ISC и вложенный генератор MIT |
 | Изображения действий | lucide-react | ISC, для перечисленных в дистрибутиве значков Feather также сохранено уведомление MIT |
 | Текст | Golos Text через Fontsource Variable | SIL Open Font License 1.1 |
 | Контракты, приложение и доступ | FastAPI, Pydantic, PyOTP | MIT |

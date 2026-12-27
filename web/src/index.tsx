@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  Building2,
   CalendarDays,
   ChartNoAxesCombined,
   ChefHat,
@@ -26,6 +27,9 @@ import type {
   Work,
 } from "./types";
 import { api, date, time, day, Failure, message, field } from "./client";
+import { Setup } from "./setup";
+import { Company, StartDay } from "./company";
+import { CompanyShift } from "./companyShift";
 import { ShiftSync } from "./sync";
 import { Logo, BreadArt } from "./ui";
 import { PlanDay, NewShift } from "./plan";
@@ -33,6 +37,7 @@ import { Baker } from "./shift";
 import { Cards, Exchange, Network } from "./office";
 import "@fontsource-variable/golos-text";
 import "./style.css";
+import "./company.css";
 
 const pages = [
   {
@@ -65,10 +70,13 @@ const pages = [
     Icon: ArrowLeftRight,
     roles: ["admin", "lead"],
   },
+  { id: "company", title: "Компания", Icon: Building2, roles: ["admin"] },
 ];
 const allow = (profile: Profile) =>
-  pages.filter((page) =>
-    page.roles.some((role) => profile.roles.includes(role)),
+  pages.filter(
+    (page) =>
+      (page.id !== "company" || profile.owner) &&
+      page.roles.some((role) => profile.roles.includes(role)),
   );
 const storage = new ShiftSync();
 
@@ -77,6 +85,7 @@ function App() {
     training: false,
     automatic: false,
   });
+  const [joining, join] = useState<boolean>();
   const [work, setWork] = useState<Work>();
   const [profile, setProfile] = useState<Profile>();
   const [page, setPage] = useState("plan");
@@ -146,6 +155,11 @@ function App() {
       setReceivedAt(Date.now());
       setEmptyStore(selected.store.id);
       setWork(undefined);
+      setPage((p) =>
+        available.some((x) => x.id === (target ?? p))
+          ? (target ?? p)
+          : available[0].id,
+      );
       return;
     }
     const view = await api<View>("shifts/" + active.id, selected.store.id);
@@ -286,6 +300,8 @@ function App() {
       setWork(undefined);
       setProfile(undefined);
       setToast(undefined);
+      join(false);
+      setPage("plan");
     } catch (e) {
       problem(e);
     }
@@ -325,6 +341,17 @@ function App() {
         <LoaderCircle className="spin" />
         Загружаем смену…
       </div>
+    );
+  if (!profile && info.company && (joining ?? info.initial))
+    return (
+      <Setup
+        initial={!!info.initial}
+        close={() => join(false)}
+        complete={async () => {
+          await refresh(undefined, undefined, "plan");
+          join(false);
+        }}
+      />
     );
   if (!profile)
     return (
@@ -378,6 +405,18 @@ function App() {
               Войти <ArrowRight />
             </button>
           </form>
+          {info.company && (
+            <button
+              className="demo"
+              onClick={() => {
+                setToast(undefined);
+                join(true);
+              }}
+            >
+              {info.initial ? "Настроить компанию" : "У меня есть приглашение"}{" "}
+              <ArrowRight size={17} />
+            </button>
+          )}
           {info.training && (
             <button
               className="demo"
@@ -422,26 +461,36 @@ function App() {
     setToast(undefined);
     void refresh(store, shift, target).catch(problem);
   };
-  const label = profile.roles.includes("manager")
-    ? "Управляющий"
-    : profile.roles.includes("lead")
-      ? "Старший смены"
-      : profile.roles.includes("baker")
-        ? "Пекарь"
-        : profile.roles.includes("director")
-          ? "Директор"
-          : profile.roles.includes("technologist")
-            ? "Технолог"
-            : "Администратор";
+  const label = profile.owner
+    ? "Владелец"
+    : profile.roles.includes("manager")
+      ? "Управляющий"
+      : profile.roles.includes("lead")
+        ? "Старший смены"
+        : profile.roles.includes("baker")
+          ? "Пекарь"
+          : profile.roles.includes("director")
+            ? "Директор"
+            : profile.roles.includes("technologist")
+              ? "Технолог"
+              : "Администратор";
   return (
-    <div className="workspace">
+    <div className="workspace" data-accent={profile.brand?.accent}>
       <aside>
-        <Logo />
+        {profile.brand ? (
+          <div className="identity">
+            <Logo />
+            <strong title={profile.brand.name}>{profile.brand.name}</strong>
+          </div>
+        ) : (
+          <Logo />
+        )}
         <nav aria-label="Разделы">
           {permitted.map(({ id, title, Icon }) => (
             <button
               key={id}
               disabled={!online && id !== "baker"}
+              aria-label={title}
               aria-current={page === id ? "page" : undefined}
               onClick={() => {
                 setToast(undefined);
@@ -449,7 +498,10 @@ function App() {
               }}
             >
               <Icon size={20} />
-              <span>{title}</span>
+              <span className="wideTitle">{title}</span>
+              <span className="shortTitle">
+                {id === "plan" ? "План" : id === "baker" ? "Смена" : title}
+              </span>
               {id === "baker" && !!work?.pending.length && (
                 <b>{work.pending.length}</b>
               )}
@@ -555,7 +607,22 @@ function App() {
             Нет подключения. Доступны выданные задания и очередь планшета.
           </div>
         )}
-        {newShift && (
+        {newShift && info.company && (
+          <CompanyShift
+            key={selected.store.id}
+            base={data?.shift}
+            store={selected.store}
+            serverNow={now}
+            close={() => setNewShift(false)}
+            onSave={async (shift) => {
+              await api("shifts", selected.store.id, "POST", shift);
+              await refresh(selected.store.id, shift.id, "plan");
+              setNewShift(false);
+              notify("Смена создана");
+            }}
+          />
+        )}
+        {newShift && !info.company && (
           <NewShift
             base={data?.shift}
             serverNow={now}
@@ -570,7 +637,25 @@ function App() {
           />
         )}
         <article key={page + selected.store.id + data?.shift.id}>
-          {panel && data ? (
+          {online && page === "company" && profile.owner ? (
+            <Company
+              profile={profile}
+              store={selected.store}
+              sync={sync}
+              notify={notify}
+              select={(id) => select(id, undefined, "plan")}
+            />
+          ) : online && page === "cards" ? (
+            <Cards
+              profile={profile}
+              store={selected.store}
+              run={run}
+              now={now}
+              busy={busy}
+              initial={!data}
+              openShift={() => setNewShift(true)}
+            />
+          ) : panel && data ? (
             !online && page !== "baker" ? (
               <div className="card empty">
                 Для работы с кабинетом восстановите связь.
@@ -579,16 +664,21 @@ function App() {
               <PlanDay {...panel} />
             ) : page === "baker" ? (
               <Baker {...panel} />
-            ) : page === "cards" ? (
-              <Cards {...panel} />
             ) : page === "exchange" ? (
               <Exchange {...panel} />
             ) : (
               <Network {...panel} />
             )
+          ) : online ? (
+            <StartDay
+              store={selected.store}
+              profile={profile}
+              change={setPage}
+              start={() => setNewShift(true)}
+            />
           ) : (
             <div className="card empty">
-              В этой точке ещё нет смен. Управляющий может создать первую смену.
+              Подключитесь к сети, чтобы открыть первую смену.
             </div>
           )}
         </article>

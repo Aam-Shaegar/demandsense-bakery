@@ -11,23 +11,34 @@ import {
 } from "lucide-react";
 import { Dialog, Empty, Field, Metric, Product, Reasons } from "./ui";
 import { Outcome } from "./outcome";
-import type { Card, PanelProps, Total, View } from "./types";
+import type { Card, PanelProps, Total, View, Store, Profile } from "./types";
 
 import {
   useRows,
+  useStoreData,
   Wait,
   MonthPanel,
   HealthPanel,
   PilotPanel,
   ModelPanel,
 } from "./reports";
-export function Cards(p: PanelProps) {
-  const { rows, error } = useRows<Card[]>("cards", p);
+type CardProps = Pick<PanelProps, "busy" | "now" | "run"> & {
+  store: Store;
+  profile: Profile;
+  openShift: () => void;
+  initial: boolean;
+};
+export function Cards(p: CardProps) {
+  const { rows, error } = useStoreData<Card[]>(
+    "cards",
+    p.store.id,
+    p.profile.now,
+  );
   const [edit, setEdit] = useState<Card | null>();
   const [failed, setFailed] = useState("");
-  const { store } = p.work.view.data;
-  const tech = p.work.profile.roles.includes("technologist");
-  const manager = p.work.profile.roles.includes("manager");
+  const { store } = p;
+  const tech = p.profile.roles.includes("technologist");
+  const manager = p.profile.roles.includes("manager");
   if (!rows || error) return <Wait error={error} />;
   const latest = rows.filter(
     (c, i) => rows.findIndex((o) => o.sku === c.sku) === i,
@@ -50,6 +61,17 @@ export function Cards(p: PanelProps) {
           </button>
         )}
       </div>
+      {p.initial && manager && rows.some((r) => r.approved) && (
+        <div className="readyBanner">
+          <div>
+            <strong>Есть утверждённые изделия</strong>
+            <p>Укажите заготовки и вместимость витрины для первой смены.</p>
+          </div>
+          <button className="primary" onClick={p.openShift}>
+            Создать смену <ArrowRight />
+          </button>
+        </div>
+      )}
       <div className="cards">
         {latest.map((c) => (
           <section className="card recipe" key={c.sku}>
@@ -197,6 +219,8 @@ export function Cards(p: PanelProps) {
                 Код изделия
                 <input
                   name="sku"
+                  placeholder="Например, bread-01"
+                  pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,95}"
                   required
                   readOnly={!!edit}
                   defaultValue={edit?.sku}
@@ -208,7 +232,12 @@ export function Cards(p: PanelProps) {
               </label>
               <label>
                 Группа
-                <input name="group" required defaultValue={edit?.group} />
+                <input
+                  name="group"
+                  required
+                  pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]{0,95}"
+                  defaultValue={edit?.group ?? "bakery"}
+                />
               </label>
               <Field label="Действует через, мин" name="delay" value={0} />
               <Field

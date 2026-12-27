@@ -34,6 +34,9 @@ TABLES = (
     "mappings",
     "cards",
     "shifts",
+    "channels",
+    "personnel",
+    "companies",
     "stores",
 )
 
@@ -82,9 +85,13 @@ class Custodian:
     def stream(self, table: str) -> Iterator[bytes]:
         if table not in TABLES:
             raise RuleError("Таблица не входит в выгрузку")
+        projection = {
+            "personnel": "network,actor,roles,locations,enabled,expires",
+            "channels": "network,store,schedule",
+        }.get(table, "*")
         query = sql.SQL(
-            'SELECT to_jsonb(t)::text COLLATE "C" FROM {} AS t WHERE network=%s ORDER BY 1'
-        ).format(sql.Identifier(table))
+            'SELECT to_jsonb(t)::text COLLATE "C" FROM (SELECT {} FROM {} WHERE network=%s) AS t ORDER BY 1'
+        ).format(sql.SQL(projection), sql.Identifier(table))
         with self.db.cursor(name="table_dump") as records:
             records.execute(query, (self.network,))
             for (row,) in records:

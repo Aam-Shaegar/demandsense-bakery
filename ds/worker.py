@@ -69,7 +69,7 @@ def main() -> None:
             for scope in forecast.credentials
         }
         monitor = Monitoring(db)
-        rollout = Rollout(db, local_profile())
+        rollout = Rollout(db, local_profile() and not os.environ.get("DS_COMPANY"))
         previous_minute: dict[tuple[str, str], int] = {}
         previous_tick = (
             {scope: int(clock.now().timestamp() // 900) for scope in dispatchers}
@@ -78,6 +78,18 @@ def main() -> None:
         )
         while not stop.is_set():
             work = 0
+            if forecast.load:
+                try:
+                    forecast.refresh()
+                except (Error, PoolTimeout) as failure:
+                    print(json.dumps({"event": "locations_failed", "type": type(failure).__name__}))
+                    stop.wait(3)
+                    continue
+                dispatchers = {
+                    scope: dispatchers.get(scope)
+                    or Dispatcher(db, objects, replan, providers.get(scope))
+                    for scope in forecast.credentials
+                }
             for scope, runner in dispatchers.items():
                 if stop.is_set():
                     break

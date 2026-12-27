@@ -11,6 +11,7 @@ from ds.domain.access import Account
 from ds.domain.releases import Bundle, Reference
 from ds.ml.runtime import Regression, verify_probe
 from ds.repository.access import PgSessions
+from ds.repository.company import PgDirectory
 from ds.repository.postgres import Postgres
 from ds.resources import (
     UtcClock,
@@ -49,19 +50,33 @@ def load_engine(objects: ObjectStore, reference: Reference, local: bool = False)
 
 
 def api():
-    accounts = TypeAdapter(list[Account]).validate_json(
-        Path(os.environ["DS_ML_ACCOUNTS"]).read_bytes()
+    network = os.environ.get("DS_COMPANY")
+    accounts = (
+        []
+        if network
+        else TypeAdapter(list[Account]).validate_json(
+            Path(os.environ["DS_ML_ACCOUNTS"]).read_bytes()
+        )
     )
     if not all(user.roles == ("forecast",) for user in accounts):
         raise ValueError("Для прогноза нужны отдельные ключи")
-    if not accounts:
+    if not accounts and not network:
         raise ValueError("Добавьте служебное удостоверение")
     objects = object_store()
     db = Postgres(connection(), "ds_forecast")
-    load = lru_cache(maxsize=12)(lambda reference: load_engine(objects, reference, local_profile()))
+    load = lru_cache(maxsize=12)(
+        lambda reference: load_engine(objects, reference, local_profile() and not network)
+    )
     routed = Routed(db, load)
     models: dict[str, Engine] = {user.network: routed for user in accounts}
-    access = Access(accounts, PgSessions(db.pool, "ds_forecast"), UtcClock())
+    if network:
+        models[network] = routed
+    access = Access(
+        accounts,
+        PgSessions(db.pool, "ds_forecast"),
+        UtcClock(),
+        resolver=PgDirectory(db.pool, network).machine if network else None,
+    )
 
     @asynccontextmanager
     async def lifespan(app):
