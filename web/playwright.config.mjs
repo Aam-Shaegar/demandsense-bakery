@@ -9,7 +9,7 @@ export default defineConfig({
         ? "stack.spec.mjs"
         : process.env.DS_REPLAY
           ? "replay.spec.mjs"
-          : "counter.spec.mjs",
+          : ["access.spec.mjs", "counter.spec.mjs"],
   reporter: "line",
   workers: 1,
   timeout: 50000,

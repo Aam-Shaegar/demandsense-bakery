@@ -382,7 +382,13 @@ export function PlanDay(p: PanelProps) {
           </button>
           {canEdit && p.work.info.automatic && (
             <button
-              disabled={p.busy || dailyOnly || delayed || !!data.unresolved}
+              disabled={
+                p.busy ||
+                dailyOnly ||
+                delayed ||
+                !!data.unresolved ||
+                !!balance.conflicts.length
+              }
               onClick={() =>
                 p.run(
                   () => api(path + "/replan", store.id, "POST"),
@@ -418,6 +424,13 @@ export function PlanDay(p: PanelProps) {
         <div className="notice">
           <TriangleAlert />
           Касса отстаёт более чем на 15 минут. Пересчёт приостановлен до сверки.
+        </div>
+      )}
+      {balance.conflicts.length > 0 && (
+        <div className="notice" role="status">
+          <TriangleAlert />
+          Пересчёт приостановлен. Старшему нужно открыть «Смену пекаря» и
+          сверить расхождения · {balance.conflicts.length}
         </div>
       )}
       {data.unresolved > 0 && (

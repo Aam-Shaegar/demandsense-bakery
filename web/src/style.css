@@ -9,7 +9,7 @@
   color: #1c322b;
   background: #f6f6f1;
   --ink: #1a3e34;
-  --muted: #62726a;
+  --muted: #56685e;
   --line: #e2e5dd;
   --paper: #fff;
   --green: #1b5644;
@@ -654,7 +654,6 @@ article {
 }
 .bar small {
   font-size: 12px;
-  opacity: 0.82;
 }
 .bar svg {
   height: 13px;

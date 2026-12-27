@@ -50,6 +50,7 @@ test("Подготовка, выпуск, витрина и списание б�
   const saved = await packet();
   expect(saved.snapshot.view.data.approved.loads[0].card.cost).toBe(0);
   expect(saved.snapshot.view.events).toEqual([]);
+  expect(saved.snapshot.view.data.balance.fulfilled).toEqual({});
   expect(saved.snapshot.view.latest).toBeNull();
   await context.setOffline(true);
   await page.reload();

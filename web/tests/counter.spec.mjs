@@ -131,6 +131,13 @@ test("План, экраны, планшет без сети и повтор д�
   await expect(gap).toBeVisible();
   await shot(page, "shelf-gap");
   await page
+    .getByRole("button", { name: "План дня", exact: true })
+    .press("Enter");
+  await expect(page.getByText(/Старшему нужно открыть/)).toBeVisible();
+  await page
+    .getByRole("button", { name: "Смена пекаря", exact: true })
+    .press("Enter");
+  await page
     .getByRole("button", { name: "Разобрать", exact: true })
     .press("Enter");
   const check = page.getByRole("dialog", { name: "Сверка витрины" });
