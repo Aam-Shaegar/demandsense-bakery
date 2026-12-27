@@ -6,6 +6,7 @@ from psycopg.types.json import Jsonb
 
 from ds.domain.bakery import Conflict, Missing
 from ds.domain.exchange import Confirmation, Job, Line, Mapping
+from ds.repository.identity import bind_event
 from ds.service.ports import Context
 
 
@@ -43,6 +44,14 @@ class PgExchange:
         ]
 
     def review(self, shift: str, line: Line, reason: str | None) -> None:
+        if reason:
+            bind_event(self.db, self.scope, "pos", line.key, shift)
+        prior = self.db.execute(
+            "SELECT shift,body FROM exceptions WHERE network=%s AND store=%s AND shift=%s AND external_key=%s AND revision=%s FOR UPDATE",
+            (*self.scope, shift, line.key, line.revision),
+        ).fetchone()
+        if prior and (prior[0] != shift or Line.model_validate(prior[1]) != line):
+            raise Conflict("Отличается содержимое спорной строки")
         if reason is None:
             self.db.execute(
                 """
@@ -54,7 +63,7 @@ class PgExchange:
         else:
             row = self.db.execute(
                 """
-            INSERT INTO exceptions(network,store,shift,external_key,revision,reason,body) VALUES(%s,%s,%s,%s,%s,%s,%s)
+            INSERT INTO exceptions(network,store,shift,external_key,revision,reason,body,first_received) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
             ON CONFLICT(network,store,shift,external_key,revision) DO UPDATE SET reason=EXCLUDED.reason WHERE exceptions.body=EXCLUDED.body RETURNING revision
             """,
                 (
@@ -64,6 +73,7 @@ class PgExchange:
                     line.revision,
                     reason,
                     Jsonb(line.model_dump(mode="json")),
+                    self.ctx.now,
                 ),
             ).fetchone()
             if not row:
@@ -157,16 +167,16 @@ class PgExchange:
         if not row:
             raise Conflict("Учётная квитанция не совпадает с исходным документом")
 
-    def retry(self, key: str) -> None:
+    def retry(self, key: str, kind: str) -> None:
         if not self.db.execute(
             """
         UPDATE jobs SET due=%s,attempts=0,error=NULL,owner=NULL
-        WHERE network=%s AND store=%s AND id=%s AND kind='account' AND done IS NULL
+        WHERE network=%s AND store=%s AND id=%s AND kind=%s AND done IS NULL
         AND (owner IS NULL OR due<=%s) RETURNING id
         """,
-            (self.ctx.now, *self.scope, key, self.ctx.now),
+            (self.ctx.now, *self.scope, key, kind, self.ctx.now),
         ).fetchone():
-            raise Missing("Нет ожидающего документа или его уже обрабатывают")
+            raise Missing("Нет ожидающего задания или его уже обрабатывают")
 
     def recent(self) -> list[dict]:
         return [
@@ -174,7 +184,7 @@ class PgExchange:
             for k, i, at, n, d, r, e, b in self.db.execute(
                 """
                 SELECT kind,id,queued,attempts,done,receipt,error,body FROM jobs
-                WHERE network=%s AND store=%s ORDER BY queued DESC,id LIMIT 100
+                WHERE network=%s AND store=%s ORDER BY done IS NULL DESC,attempts>=10 DESC,CASE WHEN done IS NULL THEN queued END,queued DESC,id LIMIT 100
             """,
                 self.scope,
             )

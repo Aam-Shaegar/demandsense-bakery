@@ -16,6 +16,8 @@
 | GET cards, POST cards, POST cards/{sku}/{version}/approve | Просмотр у технолога, управляющего и администратора. Создание у технолога. Утверждение у управляющего | Версии неизменяемы |
 | POST shifts/{id}/receipts, POST shifts/{id}/catalogue | Интеграция, администратор | [Контракты обмена](../integrations/exchange.md) |
 | GET exchange/{id}, PUT mappings, POST documents/{key}/retry | Администратор, старший с доступом на чтение | Непривязанные строки и задания |
+| POST jobs/retry | Администратор | Поля kind и key из открытого задания account, replan, catalogue, receipts или feedback. Принято без тела, код 204 |
+| GET operations, GET models | Администратор, директор | [Измерения и реагирование](../operations/queues.md), [версия и откат](../ml/release.md) |
 | POST shifts/{id}/reconcile | Старший | Зафиксировать ручную сверку кассы с причиной |
 | GET network, GET network.csv | Директор | Фактические данные всех разрешённых точек. Суммы в копейках, отсутствие в минутах по изделиям. Для CSV availability_known указывает на наличие наблюдений, unknown_minutes отражает исключённое время. rejected — количество бракованных изделий |
 

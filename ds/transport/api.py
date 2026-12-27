@@ -3,7 +3,7 @@ import io
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from pydantic import Field, SecretStr
@@ -84,6 +84,11 @@ class Correction(Reason):
     previous: int = Field(gt=0)
     units: int = Field(ge=0, strict=True)
     reject: int = Field(ge=0, strict=True)
+
+
+class Retry(Entity):
+    kind: Literal["account", "replan", "catalogue", "receipts", "feedback"]
+    key: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$")
 
 
 class Observation(Entity):
@@ -253,6 +258,10 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     @app.post("/api/v1/documents/{key}/retry", status_code=204)
     def retry(ctx: Ctx, key: Id):
         s.jobs.retry(ctx, key)
+
+    @app.post("/api/v1/jobs/retry", status_code=204)
+    def retry_job(ctx: Ctx, value: Retry):
+        s.jobs.retry(ctx, value.key, value.kind)
 
     @app.post("/api/v1/shifts/{id}/receipts")
     def pos(ctx: Ctx, id: Id, value: ReceiptFile, deferred: bool = False):

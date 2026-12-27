@@ -58,17 +58,23 @@ class CashRegister:
                     raise RuleError("Строка не относится к этой смене")
                 if data.store.daily_only != (line.kind == "daily"):
                     raise RuleError("Формат выгрузки не совпадает с режимом точки")
+                old = tx.events.get("pos", line.key, line.revision)
+                fingerprint = sha256(canonical(line.model_dump(mode="json"))).hexdigest()
+                if old and isinstance(old.detail, Sale) and old.detail.line_digest:
+                    if old.shift != shift or old.detail.line_digest != fingerprint:
+                        raise Conflict("Измените номер ревизии чека")
+                    continue
                 pair = mapping.get((line.code, line.unit))
                 if not pair or pair.sku not in data.cards:
                     tx.exchange.review(shift, line, "Нужна привязка товара, упаковки или карты")
                     unmatched += 1
                     continue
-                old = tx.events.get("pos", line.key, line.revision)
                 if line.kind == "cancel" and (
                     line.revision < 2 or not tx.events.get("pos", line.key, line.revision - 1)
                 ):
                     raise RuleError("Отмена требует предыдущую ревизию")
                 sale = Sale(
+                    line_digest=None if old else fingerprint,
                     sku=pair.sku,
                     units=line.packs * pair.factor,
                     kind=line.kind,
@@ -204,11 +210,11 @@ class Jobs:
             )
             tx.commit()
 
-    def retry(self, ctx: Context, key: str) -> None:
+    def retry(self, ctx: Context, key: str, kind: str = "account") -> None:
         ctx.require("admin")
         with self.transactions(ctx) as tx:
-            tx.exchange.retry(key)
-            tx.audit("retry", key, {})
+            tx.exchange.retry(key, kind)
+            tx.audit("retry", key, {"kind": kind})
             tx.commit()
 
 

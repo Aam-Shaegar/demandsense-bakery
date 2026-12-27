@@ -71,6 +71,14 @@ test("План, экраны, планшет без сети и повтор д�
       await shot(page, "pilot");
       await page.getByText("Доверительные интервалы 95% и группы").click();
     }
+    if (file === "exchange") {
+      await page.getByText("Подробности измерений").click();
+      await expect(page.getByText(/Уникальных строк кассы/)).toBeVisible();
+      await page.getByText("Точность по группам").click();
+      await expect(
+        page.getByText(/Пока нет сопоставленных прогнозов/),
+      ).toBeVisible();
+    }
     await shot(page, file);
   }
   await page.getByRole("button", { name: "Смена пекаря", exact: true }).click();

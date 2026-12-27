@@ -44,5 +44,17 @@ test("Рабочая сборка и назначение учебной вер�
       trace: answer.headers()["x-request-id"],
     }),
   );
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Обмен", exact: true }).click();
+  await page.getByText(/Реестр моделей/).click();
+  await expect(page.getByText(/Снижение WAPE/).first()).toBeVisible();
+  await page.getByRole("button", { name: "Вернуть предыдущую модель" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Подтвердите возврат" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.screenshot({ path: folder + "/stack-model.png", fullPage: true });
+  const after = await (await context.request.get("/api/v1/models")).json();
+  expect(after.state).toEqual(state.state);
   expect(errors).toEqual([]);
 });

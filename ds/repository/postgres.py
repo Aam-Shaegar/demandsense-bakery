@@ -13,6 +13,7 @@ from ds.domain.events import Balance, Event, replay
 from ds.domain.observations import Sample, Signal
 from ds.domain.planning import Inputs, SavedForecast
 from ds.repository.exchange import PgExchange
+from ds.repository.identity import bind_event
 from ds.repository.lifecycle import share
 from ds.repository.metrics import PgMetrics
 from ds.repository.portfolio import PgPortfolio
@@ -42,15 +43,7 @@ class PgEventRepository:
 
     def append(self, event: Event) -> bool:
         identity = (*self.scope, event.source, event.key)
-        self.db.execute(
-            "INSERT INTO event_keys VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-            (*identity, event.shift),
-        )
-        if not self.db.execute(
-            "SELECT 1 FROM event_keys WHERE network=%s AND store=%s AND source=%s AND external_key=%s AND shift=%s",
-            (*identity, event.shift),
-        ).fetchone():
-            raise Conflict("Ключ уже относится к другой смене")
+        bind_event(self.db, self.scope, event.source, event.key, event.shift)
         row = self.db.execute(
             "INSERT INTO events VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING revision",
             (

@@ -19,6 +19,7 @@ from ds.domain.releases import (
     points,
 )
 from ds.service.forecast import Engine, PredictionFailed
+from ds.service.metrics import eligible, inputs_status
 from ds.service.ports import Context, Transactions, UnitOfWork
 
 
@@ -119,6 +120,13 @@ def summary(ctx: Context, tx: UnitOfWork, state: Deployment) -> dict:
     }
 
 
+def check_production_inputs(ctx: Context, tx: UnitOfWork) -> None:
+    facts = tx.metrics.summary()
+    share = 1 - facts["unmatched"] / facts["receipt_rows"] if facts["receipt_rows"] else None
+    if not eligible(inputs_status(ctx, tx), share):
+        raise RuleError("Нужны сверенные строки кассы и утверждённые карты активных позиций")
+
+
 class Rollout:
     def __init__(self, db: Transactions, local: bool = False):
         self.db = db
@@ -179,6 +187,8 @@ class Rollout:
             if (bundle.synthetic and not self.local) or bundle.trained_until > ctx.now:
                 raise RuleError("Проверьте среду и дату обучения")
             if trial:
+                if not self.local:
+                    check_production_inputs(ctx, tx)
                 today = tx.store_info().day(ctx.now)
                 if not trial.design.start <= today < trial.end:
                     raise RuleError("Дата вне пилота")
@@ -252,6 +262,7 @@ class Rollout:
                 or (enrolled and evidence["trigger"])
             ):
                 raise RuleError("Повторите контроль версии на точке")
+            check_production_inputs(ctx, tx)
             promoted = Deployment(
                 generation=expected + 1,
                 phase="active",
@@ -267,6 +278,8 @@ class Rollout:
 
     def rollback(self, ctx: Context, expected: int, reason: str) -> Deployment:
         ctx.require("admin", "worker")
+        if not reason.strip():
+            raise RuleError("Укажите основание возврата")
         with self.db(ctx) as tx:
             current = tx.releases.route()
             if current.generation != expected or current.phase not in {"pilot", "active", "shadow"}:

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { ArrowDownRight, ShieldCheck, TriangleAlert } from "lucide-react";
-import { api, rub, message } from "./client";
+import { RotateCcw, ShieldCheck, TriangleAlert } from "lucide-react";
+import { api, rub, message, field } from "./client";
 import type { PanelProps } from "./types";
-import { Empty } from "./ui";
+import { Dialog, Empty } from "./ui";
 
 export function useRows<T>(path: string, p: PanelProps) {
   const [rows, setRows] = useState<T>();
@@ -80,7 +80,66 @@ type Health = {
   reconciled: number | null;
   calculations: number;
   availability: number | null;
-  alerts: string[];
+  incidents: {
+    id: string;
+    code: string;
+    title: string;
+    owner: string;
+    action: string;
+    reference: string | null;
+  }[];
+  waiting: number;
+  receipt_rows: number;
+  receipt_revisions: number;
+  unmatched: number;
+  active_products: number;
+  open_issues: number;
+  missing_cards: string[];
+  cash_lag_s: number;
+  data_ready: boolean;
+  failure_rate: number | null;
+  probes: number;
+  expected_probes: number;
+  within_60s: number;
+};
+type Quality = {
+  n: number;
+  bias: number | null;
+  wape: number | null;
+  coverage: number;
+};
+type Models = {
+  state: {
+    phase: "baseline" | "shadow" | "pilot" | "active" | "rollback";
+    active: string | null;
+    shadow: string | null;
+    previous: string | null;
+    generation: number;
+  };
+  quality: Record<string, Record<string, Quality>>;
+  versions: {
+    version: string;
+    gain: number | null;
+    coverage: number;
+    passed: boolean;
+    synthetic: boolean;
+  }[];
+  traces: number;
+  failures: number;
+  absence: number | null;
+  previous_absence: number | null;
+};
+const phases = {
+  baseline: "Сезонная база",
+  shadow: "Теневой запуск",
+  pilot: "Пилот",
+  active: "В работе",
+  rollback: "После отката",
+};
+const samples: Record<string, string> = {
+  served: "В работе",
+  comparison: "Сравнение",
+  shadow: "Теневая",
 };
 const plain = (n: number) =>
   n.toLocaleString("ru-RU", { maximumFractionDigits: 2 });
@@ -307,11 +366,204 @@ export function HealthPanel(p: PanelProps) {
         Строки кассы сопоставлены
         <b>{r.reconciled === null ? "Нет загрузок" : rate(r.reconciled)}</b>
       </div>
-      {r.alerts.length > 0 && (
-        <div className="notice">
-          <ArrowDownRight />
-          Нужна проверка · {r.alerts.join(", ")}
+      <div className="line">
+        Готовность данных точки
+        <b>{r.data_ready ? "Пороги выполнены" : "Нужна проверка"}</b>
+      </div>
+      <details>
+        <summary>Подробности измерений</summary>
+        <p>
+          Проверки готовности · {r.probes} из {r.expected_probes}. Пересчёты за
+          минуту · {r.within_60s} из {r.calculations}. Задания в очереди ·{" "}
+          {r.waiting}.
+        </p>
+        <p>
+          Уникальных строк кассы · {r.receipt_rows}, ревизий ·{" "}
+          {r.receipt_revisions}. Не сопоставлено · {r.unmatched}. Задержка ·{" "}
+          {r.cash_lag_s} с.
+        </p>
+        <p>
+          Активных изделий · {r.active_products}. Расхождений смен ·{" "}
+          {r.open_issues}. Без утверждённой карты ·{" "}
+          {r.missing_cards.join(", ") || "нет"}.
+        </p>
+        {r.failure_rate !== null && (
+          <p>Доля отказов прогноза · {rate(r.failure_rate)}</p>
+        )}
+      </details>
+      {r.incidents.map((item) => (
+        <div key={item.id} className="notice incident">
+          <TriangleAlert />
+          <div>
+            <strong>{item.title}</strong>
+            <small>
+              {item.id} · {item.owner}
+            </small>
+            <p>{item.action}</p>
+            {item.reference && (
+              <small>Связанная запись · {item.reference}</small>
+            )}
+          </div>
         </div>
+      ))}
+    </section>
+  );
+}
+
+export function ModelPanel(p: PanelProps) {
+  const { rows, error } = useRows<Models>("models", p);
+  const [dialog, setDialog] = useState(false);
+  const [failure, setFailure] = useState("");
+  if (!rows || error) return <Wait error={error} />;
+  const { state, quality, versions } = rows;
+  const versionsById = new Map(versions.map((v) => [v.version, v]));
+  const admin = p.work.profile.roles.includes("admin");
+  const percent = (n: number | null) =>
+    n === null ? "—" : plain(n * 100) + "%";
+  const label = (version: string | null) =>
+    version
+      ? version + (versionsById.get(version)?.synthetic ? " · учебная" : "")
+      : "Сезонная медиана";
+  return (
+    <section className="card detail">
+      <div className="row">
+        <h2>Прогноз точки</h2>
+        <span className="pill">{phases[state.phase]}</span>
+      </div>
+      <p className="modelName">
+        {p.work.view.data.store.name} · {label(state.active)}
+      </p>
+      {state.shadow && (
+        <p className="modelName">
+          Параллельная проверка · {label(state.shadow)}
+        </p>
+      )}
+      <div className="line">
+        Запуски / отказы{" "}
+        <b>
+          {rows.traces} / {rows.failures}
+        </b>
+      </div>
+      <div className="line">
+        Отсутствие за период{" "}
+        <b>
+          {rows.absence == null ? "Нет наблюдений" : plain(rows.absence) + "%"}
+        </b>
+      </div>
+      <details>
+        <summary>Точность по группам</summary>
+        <p>
+          Учитываются полные интервалы с подтверждённым наличием за последние 14
+          дней с момента назначения. Для каждой позиции берётся последний
+          доступный прогноз до начала интервала.
+        </p>
+        {rows.previous_absence != null && (
+          <p>
+            За предыдущий период без товара · {plain(rows.previous_absence)}%
+          </p>
+        )}
+        {Object.keys(quality).length === 0 ? (
+          <Empty>Пока нет сопоставленных прогнозов и фактов.</Empty>
+        ) : (
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Режим</th>
+                  <th>Группа</th>
+                  <th>Интервалы</th>
+                  <th>WAPE</th>
+                  <th>Смещение</th>
+                  <th>P10–P90</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(quality).flatMap(([mode, groups]) =>
+                  Object.entries(groups).map(([group, item]) => (
+                    <tr key={mode + "/" + group}>
+                      <td>{samples[mode] ?? mode}</td>
+                      <td>{group === "all" ? "Все" : group}</td>
+                      <td>{item.n}</td>
+                      <td>{percent(item.wape)}</td>
+                      <td>{percent(item.bias)}</td>
+                      <td>{percent(item.coverage)}</td>
+                    </tr>
+                  )),
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </details>
+      {!!versions.length && (
+        <details>
+          <summary>Реестр моделей · {versions.length}</summary>
+          {versions.map((v) => (
+            <div key={v.version} className="modelName">
+              <h3>{label(v.version)}</h3>
+              <p>
+                Снижение WAPE · {percent(v.gain)}. Покрытие ·{" "}
+                {percent(v.coverage)}.{" "}
+                {v.passed ? "Проверка пройдена." : "Нужна повторная проверка."}
+              </p>
+            </div>
+          ))}
+        </details>
+      )}
+      {admin && ["shadow", "active", "pilot"].includes(state.phase) && (
+        <button
+          className="text"
+          onClick={() => {
+            setFailure("");
+            setDialog(true);
+          }}
+        >
+          <RotateCcw />
+          {state.phase === "shadow"
+            ? "Остановить теневую проверку"
+            : "Вернуть предыдущую модель"}
+        </button>
+      )}
+      {dialog && (
+        <Dialog title="Подтвердите возврат" close={() => setDialog(false)}>
+          <form
+            className="fields"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const reason = field(new FormData(e.currentTarget), "reason");
+              const done = await p.run(async () => {
+                try {
+                  await api(
+                    "models/rollback",
+                    p.work.view.data.store.id,
+                    "POST",
+                    { reason },
+                    state.generation,
+                  );
+                } catch (err) {
+                  setFailure(message(err));
+                  throw err;
+                }
+              }, "Назначение модели изменено. Уже начатые партии сохранены.");
+              if (done) setDialog(false);
+            }}
+          >
+            <p className="modelName">
+              Следующий расчёт ·{" "}
+              {label(state.phase === "shadow" ? state.active : state.previous)}.
+              Утверждённые задания сохранятся. Для изменения расписания
+              запросите новый расчёт.
+            </p>
+            <label>
+              Причина возврата
+              <input name="reason" maxLength={120} required />
+            </label>
+            {failure && <p role="alert">{failure}</p>}
+            <button disabled={p.busy} className="primary">
+              Подтвердить возврат
+            </button>
+          </form>
+        </Dialog>
       )}
     </section>
   );

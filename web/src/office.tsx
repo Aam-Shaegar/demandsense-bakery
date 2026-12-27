@@ -13,7 +13,14 @@ import { Dialog, Empty, Field, Metric, Product, Reasons } from "./ui";
 import { Outcome } from "./outcome";
 import type { Card, PanelProps, Total, View } from "./types";
 
-import { useRows, Wait, MonthPanel, HealthPanel, PilotPanel } from "./reports";
+import {
+  useRows,
+  Wait,
+  MonthPanel,
+  HealthPanel,
+  PilotPanel,
+  ModelPanel,
+} from "./reports";
 export function Cards(p: PanelProps) {
   const { rows, error } = useRows<Card[]>("cards", p);
   const [edit, setEdit] = useState<Card | null>();
@@ -312,7 +319,7 @@ type ExchangeInfo = {
   }[];
   issues: {
     reason: string;
-    line: { code: string; unit: string; key: string };
+    line: { code: string; unit: string; key: string; revision: number };
   }[];
   mappings: { code: string; unit: string; sku: string; factor: number }[];
   complete_to: string | null;
@@ -395,11 +402,19 @@ export function Exchange(p: PanelProps) {
           )}
         </div>
         {rows.issues.map((issue) => (
-          <div className="line" key={issue.line.key}>
+          <div
+            className="line"
+            key={issue.line.key + "/" + issue.line.revision}
+          >
             <b>
               {issue.line.code} · {issue.line.unit}
             </b>
-            <span>{issue.reason}</span>
+            <span>
+              {issue.reason}
+              <small>
+                {issue.line.key} · v{issue.line.revision}
+              </small>
+            </span>
             {admin && (
               <button
                 onClick={() => {
@@ -474,19 +489,18 @@ export function Exchange(p: PanelProps) {
                     </td>
                     <td>
                       {j.receipt ??
-                        (admin && j.kind === "account" && !j.done ? (
+                        (admin && !j.done ? (
                           <button
                             disabled={p.busy}
                             className="text"
                             onClick={() =>
                               p.run(
                                 () =>
-                                  api(
-                                    "documents/" + j.id + "/retry",
-                                    store.id,
-                                    "POST",
-                                  ),
-                                "Документ возвращён в очередь",
+                                  api("jobs/retry", store.id, "POST", {
+                                    key: j.id,
+                                    kind: j.kind,
+                                  }),
+                                "Задание возвращено в очередь",
                               )
                             }
                           >
@@ -506,6 +520,12 @@ export function Exchange(p: PanelProps) {
           <Empty>Новых заданий нет</Empty>
         )}
       </section>
+      {admin && (
+        <div className="split">
+          <HealthPanel {...p} />
+          <ModelPanel {...p} />
+        </div>
+      )}
       {dialog && (
         <Dialog
           title={
@@ -768,6 +788,7 @@ export function Network(p: PanelProps) {
         <MonthPanel {...p} />
         <HealthPanel {...p} />
       </div>
+      <ModelPanel {...p} />
     </>
   );
 }

@@ -49,6 +49,7 @@ class Movement(Entity):
 
 
 class Sale(Entity):
+    line_digest: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
     kind: Literal["sale", "refund", "cancel", "daily"]
     sku: Id
     units: Positive

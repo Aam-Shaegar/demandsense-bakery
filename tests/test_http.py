@@ -159,6 +159,15 @@ def test_ds08_permissions_and_http(pg, objects):
             ).is_success
             assert (await a.get("network.csv")).status_code == 200
             assert (await b.get("network")).status_code == 403
+            assert (
+                await b.post("jobs/retry", json={"kind": "feedback", "key": "day"})
+            ).status_code == 403
+            assert (
+                await a.post("jobs/retry", json={"kind": "account", "key": "missing"})
+            ).status_code == 404
+            assert (
+                await a.post("jobs/retry", json={"kind": "other", "key": "missing"})
+            ).status_code == 422
             assert (await b.delete("sessions/current")).status_code == 204
             assert (await b.get("me")).status_code == 401
             wrong = {"credential": "never-echo", "extra": 5}

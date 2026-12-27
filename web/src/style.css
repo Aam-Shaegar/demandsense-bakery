@@ -882,6 +882,20 @@ details p {
 .recipe details {
   margin-bottom: 16px;
 }
+.incident {
+  margin-top: 16px;
+  align-items: flex-start;
+}
+.incident div,
+.modelName {
+  overflow-wrap: anywhere;
+}
+.incident small {
+  margin-top: 4px;
+}
+.incident p {
+  margin-top: 8px;
+}
 .recipe .row > .text {
   padding-left: 0;
 }
@@ -1011,6 +1025,7 @@ dialog > .full {
   margin-top: 20px;
 }
 dialog .line {
+  padding: 9px 0;
   font-size: 13px;
 }
 .fields {
