@@ -23,7 +23,7 @@ x-ready: &ready
   start_period: 5s
 services:
   db:
-    image: postgres:18.7-alpine
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       POSTGRES_DB: bakery
       POSTGRES_PASSWORD_FILE: /run/secrets/owner_password
@@ -34,7 +34,7 @@ services:
       <<: *ready
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "bakery"]
   objects:
-    image: chrislusf/seaweedfs:4.48
+    image: chrislusf/seaweedfs:4.48@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d
     command: ["mini", "-dir=/data"]
     env_file: ["${DS_LOCAL_DIR:?}/storage.env"]
     volumes: [blobs:/data]

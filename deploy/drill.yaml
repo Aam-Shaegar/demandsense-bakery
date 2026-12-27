@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:18.7-alpine
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     environment:
       POSTGRES_DB: bakery
       POSTGRES_PASSWORD_FILE: /run/secrets/owner_password
@@ -21,11 +21,11 @@ services:
       timeout: 4s
       retries: 20
   objects:
-    image: chrislusf/seaweedfs:4.48
+    image: chrislusf/seaweedfs:4.48@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d
     command: ["mini", "-dir=/data"]
     env_file: ["${DS_SECRET_DIR:?}/storage.env"]
   gateway:
-    image: nginx:1.30.0-alpine
+    image: nginx:1.30.0-alpine@sha256:0272e4604ed93c1792f03695a033a6e8546840f86e0de20a884bb17d2c924883
     entrypoint: ["nginx","-g","daemon off;","-c","/run/secrets/drill_conf"]
     ports: ["127.0.0.1::9443"]
     secrets: [test_cert, test_key, drill_conf]

@@ -1,5 +1,5 @@
-FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
-FROM python:3.14.6-slim AS python
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
+FROM python:3.14.6-slim@sha256:7bec7ddcddeff7975d6ba9b4be7dd6f6b2f55e7491539145e2978f7f97ce9144 AS python
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH=/app/.venv/bin:$PATH OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 FROM python AS dependencies
@@ -61,7 +61,7 @@ COPY ds/demo.py ds/demo_users.py ds/lab.py ds/
 COPY ds/ml/synthetic.py ds/ml/
 RUN --network=none python -c "import ds.lab"
 ENTRYPOINT ["python","-m","ds.lab"]
-FROM node:26.3.1-slim AS web-deps
+FROM node:26.3.1-slim@sha256:f9b8bd6c62fcd007c08ce2bb2907485b624b968fd76094445822e0ec14002cf0 AS web-deps
 WORKDIR /app/web
 COPY web/package.json web/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-fund --no-audit --ignore-scripts
@@ -71,7 +71,7 @@ COPY web/public public
 COPY web/src src
 COPY web/tests tests
 RUN npm run check && npm run build
-FROM nginx:1.30.0-alpine AS web
+FROM nginx:1.30.0-alpine@sha256:0272e4604ed93c1792f03695a033a6e8546840f86e0de20a884bb17d2c924883 AS web
 COPY deploy/nginx.conf /etc/nginx/nginx.conf
 COPY --from=frontend /app/web/dist /srv/desk
 USER 101:101

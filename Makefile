@@ -65,21 +65,24 @@ restore-check:
 	python tools/local_test.py -s --tb=short tests/resilience.py
 
 RELEASE ?= 1.0.0-rc.1
+BUILD_REF ?= HEAD
+IMAGE_TREE := $(shell git rev-parse --verify "$(BUILD_REF)^{}")
+build_image = git archive --format=tar "$(IMAGE_TREE)" | docker build --target $(1) --label org.opencontainers.image.revision="$(IMAGE_TREE)" -t "demandsense/$(1):$(RELEASE)" -
 .PHONY: images web-image api-image forecast-image training-image
 images: web-image api-image forecast-image training-image
 
 web-image:
-	docker build --target web -t demandsense/web:$(RELEASE) .
+	$(call build_image,web)
 
 api-image:
-	docker build --target api -t demandsense/api:$(RELEASE) .
-	docker build --target admin -t demandsense/admin:$(RELEASE) .
+	$(call build_image,api)
+	$(call build_image,admin)
 
 forecast-image:
-	docker build --target forecast -t demandsense/forecast:$(RELEASE) .
+	$(call build_image,forecast)
 
 training-image:
-	docker build --target training -t demandsense/training:$(RELEASE) .
+	$(call build_image,training)
 
 .PHONY: hosted-check
 hosted-check: images

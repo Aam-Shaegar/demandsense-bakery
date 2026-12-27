@@ -101,3 +101,31 @@ def test_container_imports_and_independent_builds():
     assert "ds.ml.train" not in layers["forecast"]
     assert "ds.adapters.production" not in layers["training"]
     assert "ds.adapters.production" not in layers["forecast"]
+
+
+def test_container_sources_are_frozen():
+    import re
+
+    versions = {}
+    files = (
+        "Dockerfile",
+        "tools/local_test.py",
+        "deploy/compose.yaml",
+        "deploy/drill.yaml",
+        ".github/workflows/check.yml",
+    )
+    for filename in files:
+        source = Path(filename).read_text()
+        for match in re.finditer(
+            r"(ghcr.io/astral-sh/uv|python|node|nginx|chrislusf/seaweedfs|postgres):([0-9][\w.-]*)(@sha256:[a-f0-9]{64})?",
+            source,
+        ):
+            name, tag, digest = match.groups()
+            assert digest, (filename, name)
+            assert versions.setdefault(name, (tag, digest)) == (tag, digest)
+    assert len(versions) == 6
+    actions = re.findall(r"uses:\s+(\S+)", Path(".github/workflows/check.yml").read_text())
+    assert len(actions) >= 3 and all(re.fullmatch(r"[\w/-]+@[0-9a-f]{40}", v) for v in actions)
+    rules = Path("Makefile").read_text()
+    assert "git archive --format=tar" in rules and "org.opencontainers.image.revision" in rules
+    assert "docker build --target" in rules and not re.search(r"docker build .* \.$", rules, re.M)
