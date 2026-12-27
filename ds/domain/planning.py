@@ -1,11 +1,12 @@
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
-from ds.domain.bakery import Card, Count, Entity, Id, Instant, Load, Plan, Shift, Store
+from ds.domain.bakery import Card, Count, Entity, Id, Instant, Load, Plan, RuleError, Shift, Store
 from ds.domain.events import Balance
+from ds.domain.stock import Lot
 
 
 class ForecastQuery(Entity):
@@ -93,6 +94,24 @@ class Inputs(Entity):
     unresolved: Count = 0
     cash_paused: bool = False
     deployment: Count = 0
+
+    def oven_free(self, load: Load) -> datetime:
+        batch = self.balance.batches.get(load.id)
+        if batch and batch.yielded:
+            return batch.yielded
+        if batch and load.finish < self.as_of:
+            raise RuleError(f"Подтвердите выход партии {load.id} перед пересчётом")
+        return load.finish
+
+    def awaiting_display(self, lot: Lot) -> tuple[datetime, int] | None:
+        batch = self.balance.batches.get(lot.batch)
+        if not batch or not batch.yielded:
+            return None
+        units = min(lot.quantity - lot.shelf, batch.good - sum(batch.placed.values()))
+        ready = max(self.as_of, batch.yielded + timedelta(minutes=batch.load.card.cool))
+        if units <= 0 or ready >= min(lot.expires, self.shift.end):
+            return None
+        return ready, units
 
     @property
     def fixed(self) -> tuple[Load, ...]:

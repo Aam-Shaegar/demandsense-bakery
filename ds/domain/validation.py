@@ -5,15 +5,27 @@ from itertools import pairwise
 from ds.domain.bakery import Load, Plan, RuleError
 from ds.domain.planning import Inputs
 
+OPERATION = timedelta(minutes=5)
 
-def labor(load: Load) -> set[datetime]:
-    return {
-        load.prep,
-        load.start - timedelta(minutes=load.card.proof),
-        load.start,
-        load.finish,
-        load.ready,
-    }
+
+def labor(data: Inputs, load: Load) -> set[datetime]:
+    prep = data.balance.preparing.get(load.id)
+    finished = data.oven_free(load)
+    steps = {load.start, finished}
+    if load.card.thaw:
+        steps.add(prep.thawing if prep and prep.thawing else load.prep)
+    if load.card.proof:
+        steps.add(
+            prep.proofing
+            if prep and prep.proofing
+            else load.start - timedelta(minutes=load.card.proof)
+        )
+    lot = data.balance.lots.get(load.id)
+    if not lot:
+        steps.add(load.ready)
+    elif pending := data.awaiting_display(lot):
+        steps.add(pending[0])
+    return {t for t in steps if t + OPERATION > data.as_of}
 
 
 class PlanValidator:
@@ -46,6 +58,8 @@ class PlanValidator:
         for lot in data.balance.lots.values():
             if lot.expires > data.as_of:
                 supply[lot.sku].append([data.as_of, lot.expires, lot.shelf])
+            if pending := data.awaiting_display(lot):
+                supply[lot.sku].append([pending[0], lot.expires, pending[1]])
         for item in loads.values():
             sku = item.card.sku
             oven = ovens.get(item.oven)
@@ -72,20 +86,21 @@ class PlanValidator:
             if counts[sku] > shift.blanks.get(sku, 0):
                 raise RuleError(f"Недостаточно заготовок для {item.card.name}")
             by_oven[oven.id].append(item)
-            for at in labor(item):
-                if at >= data.as_of:
-                    labor_events[at] += 1
+            labor_events.update(labor(data, item))
             if not started or started.yielded is None:
                 supply[sku].append([item.ready, item.expires, item.units])
         for oven_id, items in by_oven.items():
             for a, b in pairwise(sorted(items, key=lambda v: v.start)):
                 setup = ovens[oven_id].setup if a.card.temperature != b.card.temperature else 0
-                if b.start < a.finish + timedelta(minutes=setup):
+                if b.start < data.oven_free(a) + timedelta(minutes=setup):
                     raise RuleError(f"Печь {oven_id} занята или не успевает сменить режим")
-        for at in labor_events:
+        boundaries = {data.as_of, shift.end, *(person.end for person in shift.staff)}
+        for at in labor_events.keys() | boundaries:
+            if at < data.as_of:
+                continue
             people = sum(person.people for person in shift.staff if person.start <= at < person.end)
-            used = sum(n for t, n in labor_events.items() if at - timedelta(minutes=5) < t <= at)
-            if used > people:
+            used = sum(n for t, n in labor_events.items() if at - OPERATION < t <= at)
+            if used > people or (used and at >= shift.end):
                 raise RuleError("Недостаточно сотрудников для одновременных операций")
         for sku, groups in supply.items():
             for at in {g[0] for g in groups}:

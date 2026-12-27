@@ -10,9 +10,9 @@ from ortools.sat.python import cp_model as cp
 from ds.domain.bakery import Card, Load, Oven, RuleError
 from ds.domain.planning import Inputs
 from ds.domain.simulation import inventory
-from ds.domain.validation import labor
+from ds.domain.validation import OPERATION, labor
 
-TICK = timedelta(minutes=5)
+TICK = OPERATION
 
 
 @dataclass
@@ -56,21 +56,27 @@ class CapacityModel:
         return (at - self.shift.start) / TICK
 
     def setup_calendar(self) -> None:
-        occupied = [t for load in self.fixed for t in labor(load) if t >= self.data.as_of]
+        occupied = [t for load in self.fixed for t in labor(self.data, load)]
         capacity = sum(person.people for person in self.shift.staff)
         for t in range(self.now, self.end):
             at = self.shift.start + t * TICK
-            people = sum(
-                person.people for person in self.shift.staff if person.start <= at < person.end
+            points = {
+                at,
+                *(p.end for p in self.shift.staff if at < p.end < at + TICK),
+                *(t for t in occupied if at < t < at + TICK),
+            }
+            spare = min(
+                sum(p.people for p in self.shift.staff if p.start <= point < p.end)
+                - sum(t <= point < t + TICK for t in occupied)
+                for point in points
             )
-            used = sum(abs(at - other) < TICK for other in occupied)
-            blocked = capacity - max(0, people - used)
+            blocked = capacity - max(0, spare)
             if blocked:
                 self.hands.append(self.model.new_fixed_size_interval_var(t, 1, "calendar"))
                 self.people.append(blocked)
         for load in self.fixed:
             start = floor(self.tick(load.start))
-            end = ceil(self.tick(load.finish))
+            end = ceil(self.tick(self.data.oven_free(load)))
             self.baking[load.oven].append(
                 self.model.new_fixed_size_interval_var(start, end - start, "started")
             )
@@ -146,8 +152,15 @@ class CapacityModel:
             for load in self.fixed:
                 if load.oven != o.id or load.card.temperature == card.temperature:
                     continue
-                clear = ceil(self.tick(load.finish + timedelta(minutes=o.setup)))
-                model.add(start >= clear).only_enforce_if(on[o.id])
+                change = timedelta(minutes=o.setup)
+                clear = ceil(self.tick(self.data.oven_free(load) + change))
+                latest = floor(self.tick(load.start - change)) - bake
+                if latest < first:
+                    model.add(start >= clear).only_enforce_if(on[o.id])
+                    continue
+                before = model.new_bool_var("before_fixed")
+                model.add(start <= latest).only_enforce_if(on[o.id], before)
+                model.add(start >= clear).only_enforce_if(on[o.id], ~before)
         steps = []
         for offset, size, name in (
             (-thaw - proof, thaw, "thaw"),

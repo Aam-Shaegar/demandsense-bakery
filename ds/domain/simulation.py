@@ -30,6 +30,9 @@ def inventory(data: Inputs, loads: tuple[Load, ...]) -> list[Supply]:
         card = batch.load.card if batch else data.cards.get(lot.sku)
         if card and lot.shelf and lot.expires > data.as_of:
             supply.append(Supply(lot.batch, card, data.as_of, lot.expires, lot.shelf))
+        if card and (pending := data.awaiting_display(lot)):
+            ready, units = pending
+            supply.append(Supply(lot.batch, card, ready, lot.expires, units))
     for load in loads:
         started = data.balance.batches.get(load.id)
         if not started or started.yielded is None:

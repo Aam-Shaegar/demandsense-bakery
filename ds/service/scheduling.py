@@ -26,6 +26,8 @@ def permitted(run: Run) -> set[str]:
     ):
         raise RuleError("Прогноз относится к другому срезу")
     usable = {item.sku_id for item in run.forecast.items if item.status == "ok"}
+    if not run.data.shift.max_shortage.keys() <= usable:
+        raise RuleError("Нельзя проверить предел дефицита по позиции без прогноза")
     if not usable:
         raise RuleError("Недостаточно данных. Подготовьте план вручную")
     steps = len(grid(request, run.data.store.timezone))
