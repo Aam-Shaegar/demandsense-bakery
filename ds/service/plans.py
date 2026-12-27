@@ -1,4 +1,5 @@
 from datetime import timedelta
+from hashlib import sha256
 from time import perf_counter
 from uuid import uuid4
 
@@ -32,6 +33,8 @@ class PlanService:
         self, ctx: Context, shift: str, previous: int, loads: tuple[Load, ...], reason: str
     ) -> Plan:
         ctx.require("manager")
+        if not reason.strip():
+            raise RuleError("Укажите причину ручного изменения плана")
         with self.transactions(ctx) as tx:
             data = tx.inputs(shift, lock=True)
             writable(data)
@@ -64,6 +67,8 @@ class ApprovePlan(PlanService):
                 raise Conflict("Редакция изменилась. Сравните изменения перед утверждением")
             if draft.generation is not None and draft.generation != data.generation:
                 raise Conflict("Факты изменились после расчёта. Обновите черновик")
+            if draft.snapshot is not None:
+                check_feeds(data)
             needs_review = bool(draft.advice.get("manager_review"))
             if needs_review and not reviewed_substitution:
                 raise RuleError("Сравните выпуск без замен и при замещении 30%")
@@ -74,7 +79,7 @@ class ApprovePlan(PlanService):
                 Event(
                     shift=shift,
                     source="office",
-                    key=f"approval-{shift}-{plan.revision}",
+                    key=sha256(f"approval/{shift}/{plan.revision}".encode()).hexdigest(),
                     at=ctx.now,
                     received=ctx.now,
                     actor=ctx.actor,
@@ -172,6 +177,7 @@ class ReplanShift(PlanService):
             if (current.generation, current.revision) != (data.generation, data.revision):
                 self.retry(tx, shift, current.generation, current.revision)
                 raise Conflict("Изменились факты или план. Новый расчёт в очереди")
+            check_feeds(current)
             self.validator.check(current, plan)
             tx.plans.save_if_current(plan, current.revision)
             tx.plans.record(plan, operation, round(1000 * (perf_counter() - start)))

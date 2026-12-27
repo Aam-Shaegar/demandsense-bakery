@@ -67,3 +67,44 @@ def test_review_changes_when_substitution_is_uncertain():
     assert db.plans.get("day").state == "draft"
     issued = commands.execute(context(), "day", 1, True)
     assert issued.state == "approved" and db.log[-1][2]["substitution_review"]
+
+
+@pytest.mark.parametrize("reason", [" ", "\t\r\n"])
+def test_a_whitespace_edit_cannot_replace_the_manager_reason(reason):
+    db = Memory(context(), inputs())
+    with pytest.raises(RuleError, match="причин"):
+        ApprovePlan(db, Mock()).draft(context(), "day", 0, (), reason)
+    assert db.log == [] and not db.plans.history
+
+
+def test_new_pos_problem_or_elapsed_time_stops_approval_only_for_automatic_plan():
+    data = inputs()
+    for updated in ({"unresolved": 1}, {"complete_to": NOW - timedelta(minutes=16)}):
+        db = Memory(context(), data)
+        commands = ApprovePlan(db, Mock())
+        original = commands.draft(context(), "day", 0, (LOAD,), "Проверяю новый расчёт")
+        db.plans.history[-1] = original.model_copy(
+            update={"snapshot": "snap-test", "solver": "cp-sat"}
+        )
+        db.state = data.model_copy(update=updated)
+        with pytest.raises(Conflict):
+            commands.execute(context(), "day", 1)
+        assert not db.events.rows and len(db.plans.history) == 1
+        db.state = data.model_copy(update={"complete_to": NOW - timedelta(minutes=15)})
+        assert commands.execute(context(), "day", 1).state == "approved"
+    db = Memory(context(), data.model_copy(update={"cash_paused": True}))
+    commands = ApprovePlan(db, Mock())
+    commands.draft(context(), "day", 0, (LOAD,), "Пересчитано вручную при остановке обмена")
+    assert commands.execute(context(), "day", 1).state == "approved"
+
+
+def test_maximum_shift_code_survives_approval():
+    data = inputs()
+    code = "x" * 96
+    db = Memory(
+        context(), data.model_copy(update={"shift": data.shift.model_copy(update={"id": code})})
+    )
+    commands = ApprovePlan(db, Mock())
+    commands.draft(context(), code, 0, (LOAD,), "Утренний план")
+    assert commands.execute(context(), code, 1).state == "approved"
+    assert len(db.events.as_of(code, NOW)) == 1
