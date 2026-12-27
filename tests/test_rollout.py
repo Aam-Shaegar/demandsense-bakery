@@ -34,7 +34,7 @@ def point(store="s7"):
     )
 
 
-def server(db, objects, engine, stores, stack):
+def server(db, objects, engine, stores, stack, clock=None):
     tokens = {("training", name): token_urlsafe(32) for name in stores}
     users = [
         account(k, "forecast").model_copy(
@@ -42,7 +42,7 @@ def server(db, objects, engine, stores, stack):
         )
         for (_, name), k in tokens.items()
     ]
-    auth = Access(users, PgSessions(db.pool, "ds_forecast"), FrozenClock(ANCHOR))
+    auth = Access(users, PgSessions(db.pool, "ds_forecast"), clock or FrozenClock(ANCHOR))
     app = create_forecast_api(
         ForecastService(db, objects, {"training": engine}), auth, lambda: True
     )

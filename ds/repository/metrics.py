@@ -56,13 +56,15 @@ class PgMetrics:
         failures, delays, manual = row
         row = self.db.execute(
             """
-          SELECT count(*),percentile_cont(.95) WITHIN GROUP (ORDER BY duration_ms)
+          SELECT count(*) FILTER(WHERE response->'fallback' IS DISTINCT FROM 'true'::jsonb),
+            percentile_cont(.95) WITHIN GROUP (ORDER BY duration_ms) FILTER(WHERE response->'fallback' IS DISTINCT FROM 'true'::jsonb),
+            count(*) FILTER(WHERE response->'fallback'='true'::jsonb)
           FROM forecasts WHERE network=%s AND store=%s AND created_at BETWEEN %s AND %s
         """,
             (*self.scope, since, self.ctx.now),
         ).fetchone()
         assert row
-        predictions, model_latency = row
+        predictions, model_latency, reserves = row
         row = self.db.execute(
             """
            SELECT count(*),count(*) FILTER(WHERE attempts>=10),extract(epoch FROM %s::timestamptz-min(queued))
@@ -123,6 +125,7 @@ class PgMetrics:
             "within_60s": within,
             "model_failed": failures,
             "predictions": predictions,
+            "fallback_forecasts": reserves,
             "model_p95_ms": model_latency,
             "cash_delays": delays,
             "manual": manual,

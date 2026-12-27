@@ -3,9 +3,11 @@ from datetime import timedelta
 from secrets import token_urlsafe
 
 import httpx
+import psycopg
 import pytest
 
 from ds.adapters.forecast import ForecastHttp
+from ds.bootstrap import planning
 from ds.domain.bakery import Conflict, RuleError
 from ds.domain.distribution import summarize
 from ds.domain.frame import Frame
@@ -165,7 +167,18 @@ def known_history():
 def test_ds07(pg, objects, database, candidate):
     ctx = context()
     with pg(ctx) as tx:
-        tx.add_card(CARD.model_copy(update={"sku": "new"}))
+        tx.add_card(CARD.model_copy(update={"sku": "new", "name": "Новинка"}))
+        actual = tx.inputs("day", True)
+        tx.revise_shift(
+            actual.shift.model_copy(
+                update={
+                    "blanks": {"croissant": 18, "new": 18},
+                    "shelf_limit": {"croissant": 36, "new": 36},
+                }
+            ),
+            actual.generation,
+        )
+        tx.reconcile_pos("day")
         tx.append_samples(known_history())
         query = SnapshotBuilder(objects).freeze(ctx, tx, tx.inputs("day", True))
         tx.commit()
@@ -181,17 +194,60 @@ def test_ds07(pg, objects, database, candidate):
             assert prediction.source == "model" and regular.status == "ok"
             assert addition.status == "insufficient_data" and addition.cold
             assert addition.p90 > addition.p10 and "new" in paths.paths[0]
+            controller = planning(pg, objects, adapter)
+            normal = controller.execute(ctx, "day", "live")
+            assert normal.model == prediction.model_version and normal.advice["excluded"] == ["new"]
+            assert normal.loads and {v.card.sku for v in normal.loads} == {"croissant"}
         try:
-            fallback, paths = pipeline.predict(
-                ctx, query.model_copy(update={"request_id": "after-stop"})
-            )
+            after_stop = query.model_copy(update={"request_id": "after-stop"})
+            fallback, paths = pipeline.predict(ctx, after_stop)
             assert (
                 fallback.source == "seasonal" and fallback.fallback and fallback.items[0].p50 == 20
             )
             assert fallback.items[1].status == "insufficient_data"
             assert "new" not in paths.paths[0]
+            with pg(ctx) as tx:
+                frozen = tx.forecast(after_stop.request_id)
+                assert frozen and frozen.response == fallback
+                assert Paths.model_validate_json(objects.get(frozen.key, frozen.digest)) == paths
+            assert pipeline.predict(ctx, after_stop) == (fallback, paths)
+            assert pipeline.predict(ctx, query)[0] == prediction
+            with pytest.raises(Conflict):
+                pipeline.predict(ctx, after_stop.model_copy(update={"sku_ids": ("new",)}))
             with pytest.raises(RuleError, match="ручной"):
-                pipeline.predict(ctx, query.model_copy(update={"sku_ids": ("new",)}))
+                pipeline.predict(
+                    ctx, query.model_copy(update={"sku_ids": ("new",), "request_id": "unknown"})
+                )
+            with pg(ctx) as tx, pytest.raises(psycopg.errors.InsufficientPrivilege):
+                forged = frozen.response.model_copy(
+                    update={"request_id": "blocked", "source": "model", "fallback": False}
+                )
+                tx.store_forecast(frozen.model_copy(update={"response": forged}), 1)
+            with pg(ctx) as tx:
+                metrics = tx.metrics.summary()
+                assert metrics["predictions"] == 1 and metrics["fallback_forecasts"] == 1
+            restored = ForecastService(db, objects, {"north": engine})
+            assert restored.predict(context("forecast"), after_stop) == fallback
+            later = context(at=NOW + timedelta(minutes=1))
+            backup = controller.execute(later, "day", "reserve")
+            assert backup.model == "season-1" and backup.advice["excluded"] == ["new"]
+            assert backup.loads and {v.card.sku for v in backup.loads} == {"croissant"}
+            assert (
+                backup.advice["forecast"]["fallback"] and "недоступен" in backup.advice["warning"]
+            )
+            assert backup == controller.execute(later, "day", "reserve")
+            print(
+                {
+                    "draft": normal.revision,
+                    "forecast": normal.model,
+                    "cold": normal.advice["excluded"],
+                    "backup": backup.model,
+                    "advice": backup.advice["warning"],
+                    "snapshot": backup.snapshot,
+                    "scenario": backup.scenario,
+                    "trays": [item.trays for item in backup.loads],
+                }
+            )
         finally:
             adapter.close()
     finally:

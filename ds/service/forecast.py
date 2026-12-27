@@ -44,12 +44,14 @@ def package(
     query: ForecastQuery,
     draw: Draw,
     objects: ObjectStore,
-    seasonal: bool = False,
+    fallback: bool = False,
 ) -> SavedForecast:
     body = canonical(draw.paths.model_dump(mode="json"))
     fingerprint = fingerprint_query(query)
     scenario = "sc-" + sha256((fingerprint + draw.version).encode() + body).hexdigest()
-    response = summarize(frame, query, draw, scenario, seasonal)
+    response = summarize(frame, query, draw, scenario, draw.version == "season-1")
+    if fallback:
+        response = response.model_copy(update={"fallback": True})
     key = f"{ctx.network}/{ctx.store}/scenarios/{scenario}.json"
     digest = objects.put(key, body)
     return SavedForecast(
@@ -81,7 +83,7 @@ class ForecastService:
         if engine is None:
             raise PredictionFailed("Модель сети недоступна")
         draw = engine.draw(frame, query)
-        result = package(ctx, frame, query, draw, self.objects, draw.version == "season-1")
+        result = package(ctx, frame, query, draw, self.objects)
         with self.db(ctx) as tx:
             current = tx.store_forecast(result, round(1000 * (perf_counter() - started)))
             response = match(current, query)
@@ -96,17 +98,36 @@ class WithSeasonal:
         self.objects = objects
 
     def predict(self, ctx: Context, query: ForecastQuery) -> tuple[Forecast, Paths]:
+        ctx.require("manager", "worker")
+        if ctx.store != query.store_id:
+            raise Denied("Недоступная точка")
+        started = perf_counter()
         try:
             return self.primary.predict(ctx, query)
         except PredictionFailed:
             with self.db(ctx) as tx:
-                tx.audit("forecast_failure", query.request_id, {"snapshot": query.snapshot_id})
+                cached = tx.forecast(query.request_id)
+                if cached is None:
+                    tx.audit("forecast_failure", query.request_id, {"snapshot": query.snapshot_id})
                 tx.commit()
+            if cached:
+                return match(cached, query), Paths.model_validate_json(
+                    self.objects.get(cached.key, cached.digest)
+                )
             frame = read_frame(self.db, self.objects, ctx, query)
             draw = Seasonal().draw(frame, query)
             if not draw.paths.paths[0]:
                 raise RuleError(
                     "Сервис прогноза недоступен. Нет сезонной истории. Откройте ручной план"
                 ) from None
-            saved = package(ctx, frame, query, draw, self.objects, True)
-            return saved.response.model_copy(update={"fallback": True}), draw.paths
+            result = package(ctx, frame, query, draw, self.objects, fallback=True)
+            with self.db(ctx) as tx:
+                saved = tx.store_forecast(result, round(1000 * (perf_counter() - started)))
+                response = match(saved, query)
+                tx.commit()
+            paths = (
+                draw.paths
+                if saved == result
+                else Paths.model_validate_json(self.objects.get(saved.key, saved.digest))
+            )
+            return response, paths
