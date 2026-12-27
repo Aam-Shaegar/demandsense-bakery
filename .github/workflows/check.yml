@@ -15,12 +15,15 @@ jobs:
         with:
           version: 0.14.0
       - run: uv sync --frozen --all-extras
-      - run: .venv/bin/python tools/guard.py history
       - run: sudo apt-get update && sudo apt-get install -y postgresql
       - run: |
           echo "$(find /usr/lib/postgresql -name postgres -type f | sort -V | tail -1 | xargs dirname)" >> "$GITHUB_PATH"
-          echo "AWS_ACCESS_KEY_ID=$(openssl rand -hex 12)" >> "$GITHUB_ENV"
-          echo "AWS_SECRET_ACCESS_KEY=$(openssl rand -hex 24)" >> "$GITHUB_ENV"
+          key=$(openssl rand -hex 12)
+          secret=$(openssl rand -hex 24)
+          echo "::add-mask::$key"
+          echo "::add-mask::$secret"
+          echo "AWS_ACCESS_KEY_ID=$key" >> "$GITHUB_ENV"
+          echo "AWS_SECRET_ACCESS_KEY=$secret" >> "$GITHUB_ENV"
           echo "S3_BUCKET=demandsense-test" >> "$GITHUB_ENV"
           echo "DS_S3_ENDPOINT=http://127.0.0.1:18734" >> "$GITHUB_ENV"
       - run: |
@@ -30,7 +33,9 @@ jobs:
         with:
           node-version: 26.3.1
       - run: npm --prefix web ci --ignore-scripts --no-fund --no-audit
+      - run: .venv/bin/python tools/guard.py history
       - run: web/node_modules/.bin/playwright install --with-deps chromium
       - run: make full
+      - run: make archive
       - run: make capacity
       - run: make restore-check

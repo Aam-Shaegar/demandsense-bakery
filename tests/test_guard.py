@@ -44,3 +44,64 @@ def test_comment_token():
     inspect(".env.example", b"EXAMPLE=")
     with pytest.raises(ValueError):
         inspect(".env.example", b"EXAMPLE=not-empty")
+
+
+@pytest.mark.parametrize(
+    "filename", ["deploy/hosted.yaml", "Makefile", "nginx.conf", "app.toml", ".dockerignore"]
+)
+def test_inline_config(filename):
+    inspect(filename, b'value = "# not a note"')
+    with pytest.raises(ValueError):
+        inspect(filename, b'value = "example" # note')
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "test-results/log.txt",
+        "cache/trace.har",
+        ".ssh/config",
+        "web/.npmrc",
+        ".idea/secret.xml",
+        "client.pfx",
+        "source/trace.sqlite3-wal",
+        ".env.example.bak",
+        "artifact/model.json",
+        "windows\\..\\x.py",
+    ],
+)
+def test_unwanted_tree_entries(name):
+    with pytest.raises(ValueError):
+        inspect(name, b"value")
+
+
+def test_staged_js(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    file = tmp_path / "calc.ts"
+    file.write_text('export const mark = "// marker"; // note')
+    subprocess.run(["git", "add", "calc.ts"], check=True)
+    file.write_text('export const mark = "// marker";')
+    with pytest.raises(ValueError):
+        scan("index")
+    subprocess.run(["git", "add", "calc.ts"], check=True)
+    assert scan("index") == 1
+
+
+def test_archive_rejects_duplicate_and_link(tmp_path):
+    import stat
+    import zipfile
+
+    path = tmp_path / "release.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("app.py", "x = 1")
+        with pytest.warns(UserWarning):
+            archive.writestr("app.py", "x = 2")
+    with pytest.raises(ValueError):
+        scan(str(path))
+    with zipfile.ZipFile(path, "w") as archive:
+        link = zipfile.ZipInfo("ref.py")
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        archive.writestr(link, "target")
+    with pytest.raises(ValueError):
+        scan(str(path))
