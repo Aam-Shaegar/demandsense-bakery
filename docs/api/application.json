@@ -140,6 +140,16 @@
             "title": "Conflicts",
             "type": "array"
           },
+          "discrepancies": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ShelfDifference"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "title": "Discrepancies",
+            "type": "object"
+          },
           "fulfilled": {
             "additionalProperties": {
               "$ref": "#/components/schemas/Positive"
@@ -3096,6 +3106,33 @@
           "expires_in"
         ],
         "title": "Session",
+        "type": "object"
+      },
+      "ShelfDifference": {
+        "additionalProperties": false,
+        "properties": {
+          "actual": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "at": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "expected": {
+            "minimum": 0.0,
+            "title": "Expected",
+            "type": "integer"
+          },
+          "sku": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "sku",
+          "at",
+          "actual",
+          "expected"
+        ],
+        "title": "ShelfDifference",
         "type": "object"
       },
       "Shift": {

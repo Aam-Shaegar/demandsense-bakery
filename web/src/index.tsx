@@ -131,7 +131,7 @@ function App() {
         throw error;
       });
     if (result?.conflicts.length)
-      notify("Факт принят. Старшему нужно разобрать отменённое задание.", true);
+      notify("Факт принят. Старшему нужно сверить расхождения смены.", true);
     if (!active) {
       setProfile(user);
       setEmptyStore(selected.store.id);

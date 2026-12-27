@@ -1,4 +1,5 @@
 from datetime import datetime
+from hashlib import sha256
 from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
@@ -128,6 +129,13 @@ class Event(Entity):
         )
 
 
+class ShelfDifference(Entity):
+    sku: Id
+    at: Instant
+    actual: Count
+    expected: int = Field(ge=0)
+
+
 class Balance(Entity):
     lots: dict[str, Lot]
     batches: dict[str, Batch]
@@ -140,6 +148,7 @@ class Balance(Entity):
     conflicts: tuple[str, ...]
     closed: bool
     fulfilled: dict[Id, Positive] = Field(default_factory=dict)
+    discrepancies: dict[Id, ShelfDifference] = Field(default_factory=dict)
 
     def pending(self, shift: Shift) -> tuple[Reserve, ...]:
         remaining = []
@@ -166,6 +175,7 @@ def replay(events: list[Event]) -> Balance:
     sales: dict[str, list[Allocation]] = {}
     paid: dict[str, tuple[str, int, int]] = {}
     issues: dict[str, str] = {}
+    discrepancies: dict[str, ShelfDifference] = {}
     fulfilled: dict[str, int] = {}
     revenue = sold = produced = waste = 0
     closed = False
@@ -180,9 +190,12 @@ def replay(events: list[Event]) -> Balance:
         "sale": 4,
         "refund": 5,
         "waste": 6,
-        "resolved": 7,
-        "recount": 7,
-        "closed": 8,
+        "count": 7,
+        "empty": 7,
+        "restock": 7,
+        "resolved": 8,
+        "recount": 9,
+        "closed": 10,
     }
     for event in sorted(
         events, key=lambda e: (e.at, order.get(e.detail.kind, 5), e.received, e.key)
@@ -244,6 +257,19 @@ def replay(events: list[Event]) -> Balance:
                 paid[event.key] = (item.sku, item.units, item.amount)
                 revenue += item.amount
                 sold += item.units
+        elif isinstance(item, Check):
+            expected = sum(
+                lot.shelf
+                for lot in ledger.lots.values()
+                if lot.sku == item.sku and lot.expires > event.at
+            )
+            if expected != item.units:
+                check = f"shelf/{event.source}/{event.key}/{event.revision}/{expected}"
+                reference = "gap-" + sha256(check.encode()).hexdigest()
+                discrepancies[reference] = ShelfDifference(
+                    sku=item.sku, at=event.at, actual=item.units, expected=expected
+                )
+                issues[reference] = item.sku
         elif isinstance(item, Recount):
             if item.batch not in ledger.lots:
                 raise RuleError("Нет партии для пересчёта")
@@ -254,6 +280,7 @@ def replay(events: list[Event]) -> Balance:
         elif isinstance(item, Note):
             if item.kind == "resolved":
                 issues.pop(item.reference, None)
+                discrepancies.pop(item.reference, None)
             if item.kind == "closed":
                 closed = True
     return Balance(
@@ -268,4 +295,5 @@ def replay(events: list[Event]) -> Balance:
         conflicts=tuple(issues),
         closed=closed,
         fulfilled=fulfilled,
+        discrepancies=discrepancies,
     )

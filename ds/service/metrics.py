@@ -19,6 +19,11 @@ RESPONSES = {
         "Управляющий",
         "Сопоставьте в «Обмене» коды с картами и единицами, затем передайте исходный пакет ещё раз.",
     ),
+    "review": (
+        "Открытые расхождения",
+        "Старший смены",
+        "Сверьте журнал смены с витриной и кассой. Проверьте незнакомые коды в обмене и подтвердите разбор.",
+    ),
     "cards": (
         "Не хватает утверждённых карт",
         "Технолог",
@@ -64,7 +69,7 @@ def inputs_status(ctx: Context, tx: UnitOfWork) -> dict:
         items.update(lot.sku for lot in data.balance.lots.values())
         active.update(items)
         missing.update(items - data.cards.keys())
-        pending += data.unresolved
+        pending += data.unresolved + len(data.balance.conflicts)
         if data.store.daily_only or not shift.contains(ctx.now):
             continue
         age = max(0, int((ctx.now - (data.complete_to or shift.start)).total_seconds()))
@@ -133,6 +138,8 @@ class Monitoring:
             alarms["forecast"] = facts["recent_failure"].get("forecast_failure")
         if match is not None and match < 0.99:
             alarms["receipts"] = None
+        if facts["open_issues"]:
+            alarms["review"] = None
         if facts["missing_cards"]:
             alarms["cards"] = facts["missing_cards"][0]
         if facts["cash_blocked"]:

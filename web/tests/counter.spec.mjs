@@ -120,5 +120,33 @@ test("План, экраны, планшет без сети и повтор д�
     await context.request.get("/api/v1/shifts/day")
   ).json();
   expect(current.events.filter((e) => e.key === body[0].key)).toHaveLength(1);
+  await page.setViewportSize({ width: 1024, height: 820 });
+  await page.getByRole("button", { name: "Пересчёт и наличие" }).press("Enter");
+  await page
+    .getByRole("combobox", { name: "Изделие" })
+    .selectOption("croissant");
+  await page.getByLabel("На витрине, шт.").fill("2");
+  await page.getByRole("button", { name: "Записать факт" }).click();
+  const gap = page.getByText(/На витрине 2 шт., по журналу 4 шт./);
+  await expect(gap).toBeVisible();
+  await shot(page, "shelf-gap");
+  await page
+    .getByRole("button", { name: "Разобрать", exact: true })
+    .press("Enter");
+  const check = page.getByRole("dialog", { name: "Сверка витрины" });
+  await expect(check).toContainText("Подтверждение не меняет количество");
+  await check
+    .getByLabel("Причина изменения")
+    .fill("Пересчитаны два ряда по две штуки");
+  await check.getByRole("button", { name: "Подтвердить факт" }).press("Enter");
+  await expect(check).toBeHidden();
+  await expect(gap).toHaveCount(0);
+  const updated = await (
+    await context.request.get("/api/v1/shifts/day")
+  ).json();
+  expect(updated.data.balance.conflicts).toEqual([]);
+  expect(
+    updated.events.filter((e) => e.detail.kind === "resolved"),
+  ).toHaveLength(1);
   expect(errors).toEqual([]);
 });

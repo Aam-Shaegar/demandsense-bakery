@@ -137,6 +137,8 @@ class Review:
             )
             value = project(tx, ctx, shift)
             tx.audit("resolve", key, {"reason": reason})
+            if not value.conflicts and data.shift.contains(ctx.now) and not data.store.daily_only:
+                tx.enqueue("replan", f"resolved:{key}", {"shift": shift})
             tx.commit()
             return value
 

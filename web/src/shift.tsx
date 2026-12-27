@@ -87,6 +87,7 @@ export function Baker(p: PanelProps) {
   const [error, setError] = useState("");
   const [diff, setDiff] = useState<Record<string, number>>();
   const [resolve, setResolve] = useState("");
+  const discrepancy = balance.discrepancies?.[resolve];
   const [sku, setSku] = useState("");
   const expired = p.now >= date(shift.end);
   const active = !expired && !balance.closed && p.now >= date(shift.start);
@@ -212,22 +213,35 @@ export function Baker(p: PanelProps) {
               : "Смена ещё не началась"}
         </div>
       )}
-      {balance.conflicts.map((key) => (
-        <div className="notice" key={key}>
-          <AlertTriangle />
-          Фактический запуск по отменённому заданию {key.slice(0, 8)}
-          {lead && (
-            <button
-              onClick={() => {
-                setResolve(key);
-                open("resolve");
-              }}
-            >
-              Разобрать
-            </button>
-          )}
-        </div>
-      ))}
+      {balance.conflicts.map((key) => {
+        const gap = balance.discrepancies?.[key];
+        return (
+          <div className="notice" role="status" key={key}>
+            <AlertTriangle />
+            {gap ? (
+              <span>
+                {choices.get(gap.sku)?.name ?? gap.sku} · {time(gap.at, tz)}. На
+                витрине {gap.actual} шт., по журналу {gap.expected} шт.
+              </span>
+            ) : (
+              <span>
+                Начата работа по отменённому заданию {key.slice(0, 8)}
+              </span>
+            )}
+            {lead && (
+              <button
+                disabled={!p.online || p.busy}
+                onClick={() => {
+                  setResolve(key);
+                  open("resolve");
+                }}
+              >
+                Разобрать
+              </button>
+            )}
+          </div>
+        );
+      })}
       {!approved ? (
         <section className="card">
           <Empty>
@@ -686,7 +700,10 @@ export function Baker(p: PanelProps) {
         </Dialog>
       )}
       {dialog === "resolve" && (
-        <Dialog title="Подтвердить запуск" close={close}>
+        <Dialog
+          title={discrepancy ? "Сверка витрины" : "Подтвердить начало работы"}
+          close={close}
+        >
           <form
             className="fields"
             onSubmit={(e) => {
@@ -694,13 +711,27 @@ export function Baker(p: PanelProps) {
               void post(
                 "/resolve/" + resolve,
                 { reason: field(new FormData(e.currentTarget), "reason") },
-                "Запуск подтверждён старшим",
+                discrepancy
+                  ? "Сверка витрины подтверждена"
+                  : "Начало работы подтверждено старшим",
               );
             }}
           >
             <p>
-              Пекарь запустил отменённое задание. Выпуск остаётся в журнале.
-              Опишите результат сверки.
+              {discrepancy ? (
+                <>
+                  {choices.get(discrepancy.sku)?.name ?? discrepancy.sku} в{" "}
+                  {time(discrepancy.at, tz)}. На витрине {discrepancy.actual}{" "}
+                  шт., по журналу {discrepancy.expected} шт. Проверьте кассу и
+                  движения партий. Укажите, почему остаток в журнале теперь
+                  верен. Подтверждение не меняет количество.
+                </>
+              ) : (
+                <>
+                  Пекарь начал работу по отменённому заданию. Выпуск остаётся в
+                  журнале. Опишите результат сверки.
+                </>
+              )}
             </p>
             <Reasons />
             {failures}

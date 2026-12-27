@@ -122,6 +122,10 @@ export type Lot = {
 };
 export type Balance = {
   fulfilled?: Record<string, number>;
+  discrepancies?: Record<
+    string,
+    { sku: string; at: string; expected: number; actual: number }
+  >;
   lots: Record<string, Lot>;
   sales: Record<string, { batch: string; units: number; estimated: boolean }[]>;
   batches: Record<string, Batch>;

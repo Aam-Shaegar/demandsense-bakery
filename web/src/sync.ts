@@ -58,7 +58,7 @@ function offlineCopy(work: Work): Work {
   copy.view.totals = null;
   data.cards = {};
   data.balance.revenue = 0;
-  Object.assign(data.balance, { sales: {} });
+  Object.assign(data.balance, { sales: {}, fulfilled: {} });
   if (data.approved) {
     const forecast = data.approved.advice.forecast;
     data.approved.advice = forecast
