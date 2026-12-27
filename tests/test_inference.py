@@ -256,10 +256,14 @@ def test_ds07(pg, objects, database, candidate):
 
 def test_bundle_matches_training(candidate, objects):
     model, report = candidate
-    key = "training/registry/" + model["version"] + ".json"
+    key = "training/registry/" + model["version"] + "/model.json"
     checksum = objects.put(key, encode(model))
     assert checksum == report["sha256"]
     ref = Reference(network="training", key=key, version=model["version"], sha256=checksum)
+    with pytest.raises(ValueError, match="путь"):
+        load_engine(
+            objects, ref.model_copy(update={"key": key.replace("training/", "other/")}), True
+        )
     runtime = load_engine(objects, ref, local=True)
     assert runtime.model["regression"] == model["regression"]
     with pytest.raises(OSError):

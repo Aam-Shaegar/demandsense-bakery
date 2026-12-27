@@ -94,7 +94,12 @@ def activate() -> None:
             query = SnapshotBuilder(objects).freeze(ctx, tx, tx.inputs("day", True))
             tx.commit()
         served, _ = client.predict(ctx, query)
-        if served.source != "seasonal" or not rollout.overview(ctx)["shadow_runs"]:
+        for _ in range(120):
+            status = rollout.overview(ctx)
+            if status["shadow_runs"] or status["failures"]:
+                break
+            sleep(0.1)
+        if served.source != "seasonal" or not status["shadow_runs"]:
             raise RuntimeError("Нужна проверка теневой версии")
         with db(ctx) as tx:
             tx.portfolio.start(trial)

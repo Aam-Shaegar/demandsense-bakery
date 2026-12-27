@@ -82,9 +82,9 @@ class Trace(Entity):
     failed: bool = False
 
 
-def points(query: ForecastQuery, draw: Draw) -> tuple[Interval, ...]:
+def points(query: ForecastQuery, draw: Draw, timezone: str) -> tuple[Interval, ...]:
     result = []
-    for i, (start, end) in enumerate(grid(query)):
+    for i, (start, end) in enumerate(grid(query, timezone)):
         if (end - start).total_seconds() != 1800:
             continue
         for sku in query.sku_ids:
@@ -108,10 +108,34 @@ def points(query: ForecastQuery, draw: Draw) -> tuple[Interval, ...]:
     return tuple(result)
 
 
+def paired(traces: list[Trace], mode: Literal["shadow", "comparison"]) -> list[Trace]:
+    index = {(t.request, t.mode): t for t in traces if not t.failed}
+    result = []
+    for (request, source), served in index.items():
+        other = index.get((request, mode))
+        if (
+            source != "served"
+            or not other
+            or other.at != served.at
+            or other.generation != served.generation
+        ):
+            continue
+        overlap = {(i.sku, i.start) for i in served.intervals} & {
+            (i.sku, i.start) for i in other.intervals
+        }
+        for item in (served, other):
+            common = tuple(i for i in item.intervals if (i.sku, i.start) in overlap)
+            if common:
+                result.append(item.model_copy(update={"intervals": common}))
+    return result
+
+
 def diagnostics(samples: list[Sample], traces: list[Trace]) -> dict:
     by_interval = {(r.sku, r.start): r for r in samples if r.observed}
     latest: dict[tuple[str, str, datetime], tuple[Interval, Sample]] = {}
-    for trace in sorted(traces, key=lambda v: v.at):
+    for trace in sorted(traces, key=lambda v: (v.at, v.request)):
+        if trace.failed:
+            continue
         for point in trace.intervals:
             row = by_interval.get((point.sku, point.start))
             if row and trace.at <= point.start:
@@ -119,7 +143,8 @@ def diagnostics(samples: list[Sample], traces: list[Trace]) -> dict:
     groups = defaultdict(list)
     for (mode, _, _), (point, row) in latest.items():
         groups[mode, "all"].append((point, row))
-        groups[mode, row.group].append((point, row))
+        if row.group != "all":
+            groups[mode, row.group].append((point, row))
     result: dict = {}
     for (mode, group), items in groups.items():
         n = len(items)

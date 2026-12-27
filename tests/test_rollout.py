@@ -1,6 +1,8 @@
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from datetime import timedelta
 from secrets import token_urlsafe
+from threading import Event
+from time import sleep
 
 import httpx
 import pytest
@@ -10,7 +12,7 @@ from ds.bootstrap import services
 from ds.demo import ANCHOR, accounts, seed_demo, trial_for_candidate
 from ds.domain.bakery import Conflict, RuleError
 from ds.domain.frame import grid
-from ds.domain.releases import Deployment, deterioration
+from ds.domain.releases import Deployment, Interval, Trace, deterioration, paired
 from ds.inference import load_engine
 from ds.ml.train import code_version, fixture, train
 from ds.repository.access import PgSessions
@@ -106,6 +108,7 @@ def test_shadow_pilot_restore(pg, objects, database, candidate):
         forecast = Postgres(database, "ds_forecast")
         stack.callback(forecast.close)
         engine = Routed(forecast, lambda ref: load_engine(objects, ref, True))
+        stack.callback(engine.close)
         base, tokens = server(forecast, objects, engine, ("s7",), stack)
         adapter = ForecastHttp(pg, objects, base, tokens, True)
         stack.callback(adapter.close)
@@ -136,6 +139,10 @@ def test_shadow_pilot_restore(pg, objects, database, candidate):
         expected = load_engine(objects, previous, True).draw(frame, query)
         prediction, paths = adapter.predict(ctx, query)
         assert prediction.model_version == previous.version and paths == expected.paths
+        for _ in range(100):
+            if user.get("models").json()["shadow_runs"]:
+                break
+            sleep(0.05)
         assert user.get("models").json()["shadow_runs"] == 1
         with pg(ctx) as tx:
             assert tx.plans.get("day").revision == 2
@@ -187,11 +194,14 @@ def test_failure_reverts_and_partial_intervals(pg, objects, database, candidate)
     query = snapshot(ctx, pg, objects)
     frame = read_frame(pg, objects, ctx, query)
     partial = query.model_copy(update={"start": ctx.now + timedelta(minutes=13)})
-    assert grid(partial)[0][1] == ctx.now + timedelta(minutes=30)
+    assert grid(partial, frame.data.store.timezone)[0][1] == ctx.now + timedelta(minutes=30)
     forecast = Postgres(database, "ds_forecast")
     try:
-        with pytest.raises(PredictionFailed):
-            Routed(forecast, lambda ref: load_engine(objects, ref, True)).draw(frame, query)
+        with (
+            closing(Routed(forecast, lambda ref: load_engine(objects, ref, True))) as engine,
+            pytest.raises(PredictionFailed),
+        ):
+            engine.draw(frame, query)
     finally:
         forecast.close()
     rollout = Rollout(pg, True)
@@ -200,3 +210,62 @@ def test_failure_reverts_and_partial_intervals(pg, objects, database, candidate)
     assert deterioration({"n": 30, "wape": 0.4}, {"n": 30, "wape": 0.2}, None, None) == "wape"
     assert deterioration({}, {}, 3.51, 3) == "absence"
     assert deterioration({}, {}, 3.5, 3) is None
+
+
+def test_shadow_cannot_hold_up_primary(pg, objects, database, candidate):
+    seed_demo(pg)
+    ctx = point()
+    rows, _ = fixture()
+    started = Event()
+    release = Event()
+
+    def delayed(reference):
+        started.set()
+        if not release.wait(5):
+            raise OSError("Истекло ожидание испытания")
+        return load_engine(objects, reference, True)
+
+    with closing(Postgres(database, "ds_training")) as training:
+        bundle = register(training, objects, ANCHOR, rows, *candidate, True)
+    with pg(ctx) as tx:
+        tx.append_samples([r for r in rows if r.store == "s7"])
+        tx.releases.pin(
+            Deployment(generation=1, phase="shadow", shadow=bundle.version, changed=ANCHOR)
+        )
+        tx.commit()
+    query = snapshot(ctx, pg, objects)
+    frame = read_frame(pg, objects, ctx, query)
+    with (
+        closing(Postgres(database, "ds_forecast")) as forecast,
+        closing(Routed(forecast, delayed)) as engine,
+    ):
+        try:
+            draw = engine.draw(frame, query)
+            assert started.wait(1)
+            assert draw.version == "season-1"
+            with pg(ctx) as tx:
+                assert [t.mode for t in tx.releases.traces(1, ANCHOR)] == ["served"]
+        finally:
+            release.set()
+    with pg(ctx) as tx:
+        reports = tx.releases.traces(1, ANCHOR)
+        assert not any(t.failed for t in reports)
+        assert len(paired(reports, "shadow")) == 2
+
+
+def test_comparison_matches_the_same_query_sku_and_horizon():
+    first = Interval(sku="bread", start=ANCHOR, low=1, median=2, high=3)
+    second = first.model_copy(update={"sku": "croissant"})
+    served = Trace(
+        generation=1,
+        request="r",
+        version="a",
+        mode="served",
+        at=ANCHOR,
+        intervals=(first, second),
+        elapsed_ms=8,
+    )
+    other = served.model_copy(update={"mode": "comparison", "version": "b", "intervals": (second,)})
+    assert not paired([served, other.model_copy(update={"request": "s"})], "comparison")
+    assert not paired([served, other.model_copy(update={"failed": True})], "comparison")
+    assert [t.intervals for t in paired([served, other], "comparison")] == [(second,), (second,)]

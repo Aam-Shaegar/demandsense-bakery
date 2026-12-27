@@ -78,6 +78,7 @@ def test_ds09_real_model_to_partner(pg, database, objects, gateway, candidate, t
             tx.append_samples([r for r in rows if r.store == "s7" and r.sku == CARD.sku])
             tx.commit()
         routed = Routed(forecast, lambda reference: load_engine(objects, reference, True))
+        stack.callback(routed.close)
         base, keys = server(forecast, objects, routed, ("s7",), stack, ShiftClock())
         adapter = ForecastHttp(pg, objects, base, keys, True)
         stack.callback(adapter.close)

@@ -5,7 +5,10 @@ import pytest
 from ds.domain.bakery import Conflict
 from ds.domain.economics import actual
 from ds.domain.events import Check, Event, Movement, Opening, Sale, replay
-from ds.domain.observations import ObservationBuilder
+from ds.domain.frame import grid
+from ds.domain.observations import ObservationBuilder, Sample
+from ds.domain.planning import ForecastQuery
+from ds.domain.season import SeasonalIndex
 from ds.domain.stock import Lot
 from ds.service.closing import CloseRequest, CloseShift
 from ds.service.desk import Desk
@@ -96,6 +99,55 @@ def test_unknown_until_physical_check_and_consistent_count():
 def test_local_half_hour_grid_and_short_shift():
     parts = ObservationBuilder().build(at(5), at(70), 1, [], timezone="Asia/Kathmandu")
     assert [int((s.until - s.start).total_seconds() / 60) for s in parts] == [10, 30, 25]
+    query = ForecastQuery.model_validate(
+        {
+            "from": at(5),
+            "until": at(70),
+            "as_of": NOW,
+            "sku_ids": ["bun"],
+            "snapshot_id": "id",
+            "store_id": "s7",
+            "request_id": "slot",
+        }
+    )
+    zone = "Asia/Kathmandu"
+    assert grid(query, zone) == [(s.start, s.until) for s in parts]
+    row = Sample(
+        network="training",
+        store="s7",
+        sku="bun",
+        group="rolls",
+        price=12000,
+        timezone=zone,
+        start=at(-15),
+        until=at(15),
+        received=at(16),
+        sold=3,
+        label="observed",
+    )
+    index = SeasonalIndex([row])
+    assert index.pace("s7", "bun", at(45), zone, at(15)) is None
+    assert index.pace("s7", "bun", at(45), zone, at(17)) == 3
+
+
+def test_local_grid_keeps_repeated_hour_separate():
+    from datetime import UTC, datetime
+
+    begin = datetime(2026, 10, 25, 0, 45, tzinfo=UTC)
+    query = ForecastQuery.model_validate(
+        {
+            "from": begin,
+            "until": begin + timedelta(minutes=75),
+            "as_of": begin,
+            "sku_ids": ["bun"],
+            "snapshot_id": "id",
+            "store_id": "s7",
+            "request_id": "slot",
+        }
+    )
+    slots = grid(query, "Europe/Berlin")
+    assert [int((b - a).total_seconds() // 60) for a, b in slots] == [15, 30, 30]
+    assert slots[-1][1] == query.until
 
 
 def test_close_with_partial_cash_and_reconcile_after_hours(pg):

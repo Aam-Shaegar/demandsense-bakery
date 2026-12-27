@@ -21,7 +21,7 @@ def summarize(
 ) -> Forecast:
     items = []
     bank = draw.paths
-    slots = grid(query)
+    slots = grid(query, frame.data.store.timezone)
     if any(not path.keys() <= set(query.sku_ids) for path in bank.paths):
         raise RuleError("Прогноз содержит постороннюю позицию")
     for sku in query.sku_ids:
@@ -64,12 +64,13 @@ def summarize(
 class Seasonal:
     def draw(self, frame: Frame, query: ForecastQuery) -> Draw:
         season = SeasonalIndex(frame.samples())
+        slots = grid(query, frame.data.store.timezone)
         paths: list[dict[str, tuple[int, ...]]] = [{}, {}, {}]
         cold = set()
         for sku in query.sku_ids:
             rows = [
                 season.values(frame.store, sku, at, frame.data.store.timezone, query.as_of)
-                for at, _ in grid(query)
+                for at, _ in slots
             ]
             if not all(rows):
                 cold.add(sku)
@@ -81,7 +82,7 @@ class Seasonal:
                         * (stop - at).total_seconds()
                         / 1800
                     )
-                    for row, (at, stop) in zip(rows, grid(query), strict=True)
+                    for row, (at, stop) in zip(rows, slots, strict=True)
                 )
         return Draw(
             "season-1",

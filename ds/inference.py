@@ -28,7 +28,7 @@ from ds.transport.forecast import create_forecast_api
 
 
 def load_engine(objects: ObjectStore, reference: Reference, local: bool = False) -> Regression:
-    if not reference.key.startswith(reference.network + "/registry/") or ".." in reference.key:
+    if reference.key != f"{reference.network}/registry/{reference.version}/model.json":
         raise ValueError("Проверьте путь комплекта")
     try:
         artifact = json.loads(objects.get(reference.key, reference.sha256))
@@ -58,7 +58,8 @@ def api():
     objects = object_store()
     db = Postgres(connection(), "ds_forecast")
     load = lru_cache(maxsize=12)(lambda reference: load_engine(objects, reference, local_profile()))
-    models: dict[str, Engine] = {user.network: Routed(db, load) for user in accounts}
+    routed = Routed(db, load)
+    models: dict[str, Engine] = {user.network: routed for user in accounts}
     access = Access(accounts, PgSessions(db.pool, "ds_forecast"), UtcClock())
 
     @asynccontextmanager
@@ -66,6 +67,7 @@ def api():
         try:
             yield
         finally:
+            routed.close()
             db.close()
 
     app = create_forecast_api(

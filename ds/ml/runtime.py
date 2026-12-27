@@ -81,7 +81,7 @@ class Regression:
             raise RuleError("Модель обучена позже среза")
         reg = model["regression"]
         season = SeasonalIndex(frame.samples())
-        slots = grid(query)
+        slots = grid(query, frame.data.store.timezone)
         skus = query.sku_ids
         cards = frame.data.cards
         signals = {(s.sku, s.at): s for s in frame.signals}

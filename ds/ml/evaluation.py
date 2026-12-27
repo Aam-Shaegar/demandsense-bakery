@@ -1,5 +1,6 @@
 from collections import defaultdict
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import numpy as np
 from scipy.stats import nbinom
@@ -91,11 +92,16 @@ def restored(mu: np.ndarray, shape: float, limit: np.ndarray) -> np.ndarray:
 
 
 def censor_test(all_rows: list[Sample], rows: list[Sample], mu: np.ndarray, shape: float) -> dict:
-    bad = {(r.store, r.sku, r.start.date()) for r in all_rows if not r.observed}
+    bad = {
+        (r.store, r.sku, r.start.astimezone(ZoneInfo(r.timezone)).date())
+        for r in all_rows
+        if not r.observed
+    }
     chosen = [
         i
         for i, r in enumerate(rows)
-        if (r.store, r.sku, r.start.date()) not in bad and (r.sold or 0) >= 3
+        if (r.store, r.sku, r.start.astimezone(ZoneInfo(r.timezone)).date()) not in bad
+        and (r.sold or 0) >= 3
     ]
     if not chosen:
         return {"n": 0}

@@ -110,7 +110,7 @@ def sections(run: Run, supply: list[Supply]) -> list[Segment]:
     boundaries = {
         t for lot in supply for t in (lot.ready, lot.expires, lot.expires - timedelta(minutes=30))
     }
-    for index, (at, stop) in enumerate(grid(run.query)):
+    for index, (at, stop) in enumerate(grid(run.query, run.data.store.timezone)):
         seconds = (stop - at).total_seconds()
         points = [at, *sorted(t for t in boundaries if at < t < stop), stop]
         for lo, hi in pairwise(points):

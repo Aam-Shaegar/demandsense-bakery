@@ -51,6 +51,7 @@ def test_capacity(pg, database, objects, candidate):
         stack.callback(forecast.close)
         load = lru_cache(maxsize=12)(lambda ref: load_engine(objects, ref, True))
         routed = Routed(forecast, load)
+        stack.callback(routed.close)
         url, keys = server(forecast, objects, routed, stores, stack)
         adapter = ForecastHttp(pg, objects, url, keys, True)
         stack.callback(adapter.close)

@@ -28,7 +28,7 @@ def permitted(run: Run) -> set[str]:
     usable = {item.sku_id for item in run.forecast.items if item.status == "ok"}
     if not usable:
         raise RuleError("Недостаточно данных. Подготовьте план вручную")
-    steps = len(grid(request))
+    steps = len(grid(request, run.data.store.timezone))
     for path in run.scenarios.paths:
         if (
             not path.keys() <= set(request.sku_ids)
@@ -86,7 +86,7 @@ def reuse(data: Inputs, loads: Schedule) -> Schedule:
 
 
 def peaks(run: Run, usable: set[str]) -> dict[str, datetime]:
-    windows = grid(run.query)
+    windows = grid(run.query, run.data.store.timezone)
     result = {}
     for sku in sorted(usable):
         card = run.data.cards[sku]

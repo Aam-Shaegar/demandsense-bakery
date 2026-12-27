@@ -62,7 +62,7 @@ def vector(point: Point, cut: datetime, season: SeasonalIndex, names: list[str])
     hour = (local.hour * 60 + local.minute) * 2 * pi / 1440
     week = local.weekday() * 2 * pi / 7
     base = season.estimate(point.store, point.sku, point.at, point.timezone, cut)
-    pace = season.pace(point.store, point.sku, point.at, cut)
+    pace = season.pace(point.store, point.sku, point.at, point.timezone, cut)
     sig = point.signal
     if sig and (
         sig.received > cut or sig.issued > cut or sig.at != point.at or sig.sku != point.sku

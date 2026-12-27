@@ -1,6 +1,8 @@
+import logging
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import timedelta
+from threading import BoundedSemaphore
 from time import perf_counter
 
 from ds.domain.bakery import Conflict, RuleError
@@ -16,6 +18,7 @@ from ds.domain.releases import (
     availability,
     deterioration,
     diagnostics,
+    paired,
     points,
 )
 from ds.service.forecast import Engine, PredictionFailed
@@ -27,6 +30,18 @@ class Routed:
     def __init__(self, db: Transactions, load: Callable[[Bundle], Engine]):
         self.db = db
         self.load = load
+        self.background = ThreadPoolExecutor(max_workers=4, thread_name_prefix="comparison")
+        self.available = BoundedSemaphore(4)
+
+    def close(self) -> None:
+        self.background.shutdown()
+
+    def complete(self, request: str, future: Future[Draw]) -> None:
+        self.available.release()
+        if error := future.exception():
+            logging.getLogger(__name__).warning(
+                "comparison_failed request=%s type=%s", request, type(error).__name__
+            )
 
     def execute(
         self,
@@ -48,7 +63,7 @@ class Routed:
             else:
                 engine = Seasonal()
             result = engine.draw(frame, query)
-            intervals = points(query, result)
+            intervals = points(query, result, frame.data.store.timezone)
             failed = False
             return result
         except (ValueError, KeyError, ArithmeticError, OSError) as exc:
@@ -84,14 +99,21 @@ class Routed:
         if not state.shadow and state.phase not in ("pilot", "active"):
             return self.execute(ctx, state, frame, query, state.active, "served")
         mode: TraceMode = "shadow" if state.shadow else "comparison"
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            other = pool.submit(self.execute, ctx, state, frame, query, compare, mode)
-            served = self.execute(ctx, state, frame, query, state.active, "served")
+        if self.available.acquire(blocking=False):
             try:
-                other.result()
-            except PredictionFailed:
-                return served
-            return served
+                other = self.background.submit(
+                    self.execute, ctx, state, frame, query, compare, mode
+                )
+            except RuntimeError:
+                self.available.release()
+                logging.getLogger(__name__).warning(
+                    "comparison_closed request=%s", query.request_id
+                )
+            else:
+                other.add_done_callback(lambda future: self.complete(query.request_id, future))
+        else:
+            logging.getLogger(__name__).warning("comparison_busy request=%s", query.request_id)
+        return self.execute(ctx, state, frame, query, state.active, "served")
 
 
 def summary(ctx: Context, tx: UnitOfWork, state: Deployment) -> dict:
@@ -103,12 +125,16 @@ def summary(ctx: Context, tx: UnitOfWork, state: Deployment) -> dict:
     today = availability(after)
     before = availability(prior)
     quality = diagnostics(after, traces)
-    served = quality.get("served", {}).get("all", {})
-    baseline = quality.get("comparison", {}).get("all", {})
+    comparable = diagnostics(after, paired(traces, "comparison"))
+    served = comparable.get("served", {}).get("all", {})
+    baseline = comparable.get("comparison", {}).get("all", {})
     failure = any(t.failed and t.mode == "served" for t in traces)
-    trigger = deterioration(served, baseline, today if len(after) >= 30 else None, before)
+    trigger = deterioration(
+        served, baseline, today if sum(r.label != "unknown" for r in after) >= 30 else None, before
+    )
     return {
         "quality": quality,
+        "paired": comparable,
         "absence": today,
         "previous_absence": before,
         "traces": len(traces),
@@ -184,7 +210,9 @@ class Rollout:
                 raise Conflict("Назначение или версия изменились")
             if current.phase == "pilot":
                 raise Conflict("Версия закреплена за пилотом")
-            if (bundle.synthetic and not self.local) or bundle.trained_until > ctx.now:
+            if (bundle.synthetic and not self.local) or max(
+                bundle.through, bundle.trained_until
+            ) > ctx.now:
                 raise RuleError("Проверьте среду и дату обучения")
             if trial:
                 if not self.local:

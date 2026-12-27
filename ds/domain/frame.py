@@ -6,7 +6,7 @@ from pydantic import Field, model_validator
 
 from ds.domain.bakery import Card, Entity, Id, Instant, RuleError, Shift, Store
 from ds.domain.events import Balance, Event, Movement, Recount, Start, Yield
-from ds.domain.observations import ObservationBuilder, Sample, Signal
+from ds.domain.observations import ObservationBuilder, Sample, Signal, half_hour
 from ds.domain.planning import ForecastQuery
 
 
@@ -138,12 +138,12 @@ class Frame(Entity):
         )
 
 
-def grid(query: ForecastQuery) -> list[tuple[datetime, datetime]]:
+def grid(query: ForecastQuery, timezone: str) -> list[tuple[datetime, datetime]]:
     at = query.start
     step = timedelta(minutes=query.step_minutes)
     result = []
     while at < query.until:
-        boundary = at.replace(minute=30 * (at.minute // 30), second=0, microsecond=0)
+        boundary = half_hour(at, timezone)
         stop = min(boundary + step, query.until)
         result.append((at, stop))
         at = stop

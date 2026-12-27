@@ -9,6 +9,13 @@ from ds.domain.bakery import Count, Entity, Id, Instant, Money, RuleError
 from ds.domain.events import Balance, Check, Event, Movement, Opening, Recount, Sale, replay
 
 
+def half_hour(at: datetime, timezone: str) -> datetime:
+    local = at.astimezone(ZoneInfo(timezone))
+    return at - timedelta(
+        minutes=local.minute % 30, seconds=local.second, microseconds=local.microsecond
+    )
+
+
 class Change(Entity):
     at: Instant
     kind: Literal["sale", "refill", "remove", "count", "unknown"]
@@ -73,15 +80,8 @@ class ObservationBuilder:
         stock = initial
         result: list[Slice] = []
         boundary = start
-        zone = ZoneInfo(timezone)
         while boundary < until:
-            local = boundary.astimezone(zone)
-            step = timedelta(
-                minutes=30 - local.minute % 30,
-                seconds=-local.second,
-                microseconds=-local.microsecond,
-            )
-            end = min(boundary + step, until)
+            end = min(half_hour(boundary, timezone) + timedelta(minutes=30), until)
             segment = boundary
             sales = 0
             initial_stock = stock

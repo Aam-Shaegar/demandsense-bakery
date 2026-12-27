@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from statistics import median
 from zoneinfo import ZoneInfo
 
-from ds.domain.observations import Sample
+from ds.domain.observations import Sample, half_hour
 
 
 def slot(at: datetime, tz: str) -> int:
@@ -32,10 +32,10 @@ class SeasonalIndex:
         known = self.values(store, sku, at, tz, cut)
         return float(median(known)) if known else None
 
-    def pace(self, store: str, sku: str, at: datetime, cut: datetime) -> int | None:
+    def pace(self, store: str, sku: str, at: datetime, tz: str, cut: datetime) -> int | None:
         if at - cut >= timedelta(hours=2):
             return None
-        boundary = cut.replace(minute=30 * (cut.minute // 30), second=0, microsecond=0)
+        boundary = half_hour(cut, tz)
         for offset in range(3):
             previous = self.recent.get((store, sku, boundary - timedelta(minutes=30 * offset)))
             if previous and previous.received <= cut and previous.until <= at:
