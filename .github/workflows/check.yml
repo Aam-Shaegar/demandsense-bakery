@@ -40,3 +40,15 @@ jobs:
       - run: make archive
       - run: make capacity
       - run: make restore-check
+  linux-amd64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: 0.14.0
+      - run: uv sync --frozen --all-extras
+      - run: make server-check SERVER_FLAGS=--native

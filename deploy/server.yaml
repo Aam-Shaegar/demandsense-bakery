@@ -1,0 +1,178 @@
+x-service: &base
+  platform: linux/amd64
+  pull_policy: never
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "5"}
+  stop_grace_period: 90s
+x-runtime: &runtime
+  <<: *base
+  init: true
+  read_only: true
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+x-probe: &probe
+  interval: 5s
+  timeout: 8s
+  retries: 20
+  start_period: 20s
+x-common: &common
+  DS_PROFILE: hosted
+  DS_COMPANY: ${DS_COMPANY:?}
+  DS_S3_ENDPOINT: https://gateway:9445
+  S3_BUCKET: bakery-company
+  AWS_SHARED_CREDENTIALS_FILE: /run/secrets/aws
+  AWS_CA_BUNDLE: /run/secrets/ca
+  AWS_EC2_METADATA_DISABLED: "true"
+  PGSSLROOTCERT: /run/secrets/ca
+  DS_CA_FILE: /run/secrets/ca
+x-app: &app
+  <<: *common
+  DS_ML_URL: https://gateway:9444
+  DS_DATABASE_FILE: /run/secrets/app
+services:
+  db:
+    <<: *base
+    image: ${DS_IMAGE_DB:?}
+    environment:
+      POSTGRES_DB: bakery
+      POSTGRES_PASSWORD_FILE: /run/secrets/owner_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes: [database:/var/lib/postgresql]
+    tmpfs: ["/run/pgkeys:rw,noexec,nosuid,size=1m"]
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        cp /run/secrets/db_key /run/pgkeys/server.key
+        chown postgres:postgres /run/pgkeys/server.key
+        chmod 600 /run/pgkeys/server.key
+        exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/run/secrets/db_cert -c ssl_key_file=/run/pgkeys/server.key -c hba_file=/run/secrets/pg_access
+    secrets: [owner_password, db_cert, db_key, pg_access]
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "bakery"]
+  objects:
+    <<: *base
+    image: ${DS_IMAGE_OBJECTS:?}
+    command: ["mini", "-dir=/data", "-admin.ui=false", "-s3.iam=false", "-bucket=bakery-company", "-s3.config=/run/secrets/storage"]
+    networks: [storage]
+    volumes: [blobs:/data]
+    secrets: [storage]
+  gateway:
+    <<: *runtime
+    image: ${DS_IMAGE_WEB:?}
+    entrypoint: ["nginx", "-g", "daemon off;", "-c", "/run/secrets/router"]
+    networks: [default, storage, edge]
+    ports: ["${DS_BIND:?}:${DS_PORT:?}:8443"]
+    secrets: [router, gateway_cert, gateway_key, site_cert, site_key]
+    depends_on:
+      objects: {condition: service_started}
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "nginx", "-t", "-c", "/run/secrets/router"]
+  prepare:
+    <<: *runtime
+    restart: "no"
+    image: ${DS_IMAGE_ADMIN:?}
+    command: ["initialize"]
+    depends_on:
+      db: {condition: service_healthy}
+      gateway: {condition: service_healthy}
+    environment:
+      <<: *common
+      DS_PROVISION: single-host
+      DS_INVITE_FILE: /run/secrets/invite
+      DS_OWNER_FILE: /run/secrets/owner
+      DS_DATABASE_FILE: /run/secrets/app
+    secrets: [owner, app, forecast, training, ca, invite, {source: app_aws, target: aws}]
+  forecast:
+    <<: *runtime
+    image: ${DS_IMAGE_FORECAST:?}
+    depends_on:
+      prepare: {condition: service_completed_successfully}
+    environment:
+      <<: *common
+      DS_DATABASE_FILE: /run/secrets/forecast
+    secrets: [forecast, ca, {source: forecast_aws, target: aws}]
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health/ready',timeout=6)"]
+  api:
+    <<: *runtime
+    image: ${DS_IMAGE_API:?}
+    depends_on:
+      forecast: {condition: service_healthy}
+    environment:
+      <<: *app
+    secrets: [app, ca, {source: app_aws, target: aws}]
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready',timeout=6)"]
+  worker:
+    <<: *runtime
+    image: ${DS_IMAGE_API:?}
+    command: ["python", "-m", "ds.worker"]
+    depends_on:
+      api: {condition: service_healthy}
+    networks: [default, exchange]
+    environment:
+      <<: *app
+      DS_API_URL: https://gateway:9443
+      DS_PARTNERS: /run/secrets/partners
+      DS_WORKER_PULSE: /tmp/pulse
+    secrets: [app, ca, partners, {source: app_aws, target: aws}]
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(time.time()-os.stat('/tmp/pulse').st_mtime>180)"]
+  web:
+    <<: *runtime
+    image: ${DS_IMAGE_WEB:?}
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health/ready"]
+  training:
+    <<: *runtime
+    profiles: [learning]
+    image: ${DS_IMAGE_TRAINING:?}
+    entrypoint: ["python", "-m", "ds.trainer"]
+    command: ["--loop"]
+    environment:
+      <<: *common
+      DS_DATABASE_FILE: /run/secrets/training
+      DS_TRAINING_JOBS: /run/secrets/jobs
+    secrets: [training, ca, jobs, {source: training_aws, target: aws}]
+networks:
+  default: {internal: true}
+  storage: {internal: true}
+  edge:
+  exchange:
+volumes:
+  database:
+  blobs:
+secrets:
+  owner_password: {file: ./owner_password}
+  db_cert: {file: ./db_cert}
+  db_key: {file: ./db_key}
+  pg_access: {file: ./pg_access}
+  storage: {file: ./storage}
+  router: {file: ./router}
+  gateway_cert: {file: ./gateway_cert}
+  gateway_key: {file: ./gateway_key}
+  site_cert: {file: ./site_cert}
+  site_key: {file: ./site_key}
+  owner: {file: ./owner}
+  app: {file: ./app}
+  forecast: {file: ./forecast}
+  training: {file: ./training}
+  ca: {file: ./ca}
+  invite: {file: ./invite}
+  app_aws: {file: ./app_aws}
+  forecast_aws: {file: ./forecast_aws}
+  training_aws: {file: ./training_aws}
+  partners: {file: ./partners}
+  jobs: {file: ./jobs}

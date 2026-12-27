@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from time import sleep
 
@@ -10,12 +11,25 @@ from ds.repository.migrate import migrate
 from ds.resources import local_profile, object_store, secret
 
 
-def initialize() -> str:
-    if not local_profile():
-        raise ValueError("Инициализация разрешена только в изолированной установке")
-    owner = secret("DS_OWNER")
-    if conninfo_to_dict(owner)["host"] != "db" or conninfo_to_dict(owner)["dbname"] != "bakery":
+def isolated_owner(owner: str) -> None:
+    config = conninfo_to_dict(owner)
+    if config.get("host") != "db" or config.get("dbname") != "bakery":
         raise ValueError("Нужна изолированная база проекта")
+    if not local_profile() and not (
+        os.environ.get("DS_PROFILE") == "hosted"
+        and os.environ.get("DS_PROVISION") == "single-host"
+        and os.environ.get("DS_COMPANY")
+        and config.get("sslmode") == "verify-full"
+        and config.get("user") == "postgres"
+        and not config.get("hostaddr")
+        and not config.get("service")
+    ):
+        raise ValueError("Инициализация разрешена только в изолированной установке")
+
+
+def initialize() -> str:
+    owner = secret("DS_OWNER")
+    isolated_owner(owner)
     print("Migrations", migrate(owner))
     with psycopg.connect(owner) as db:
         for role in ("app", "forecast", "training"):

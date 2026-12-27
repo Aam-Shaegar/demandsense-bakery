@@ -64,7 +64,7 @@ capacity:
 restore-check:
 	python tools/local_test.py -s --tb=short tests/resilience.py
 
-RELEASE ?= 1.1.0
+RELEASE ?= 1.2.0
 BUILD_REF ?= HEAD
 IMAGE_TREE := $(shell git rev-parse --verify "$(BUILD_REF)^{}")
 build_image = git archive --format=tar "$(IMAGE_TREE)" | docker build --target $(1) --label org.opencontainers.image.revision="$(IMAGE_TREE)" -t "demandsense/$(1):$(RELEASE)" -
@@ -106,3 +106,11 @@ company-stop:
 
 company-recover:
 	python3 -m tools.company recover
+
+SERVER_FILE := artifacts/server/demandsense-$(RELEASE)-linux-amd64.pyz
+.PHONY: server-package server-check
+server-package:
+	python -m tools.pack_server --ref "$(BUILD_REF)"
+
+server-check: server-package
+	python -m tools.server_test "$(SERVER_FILE)" $(SERVER_FLAGS)

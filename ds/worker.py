@@ -76,6 +76,7 @@ def main() -> None:
             if local_profile()
             else {}
         )
+        pulse = os.environ.get("DS_WORKER_PULSE")
         while not stop.is_set():
             work = 0
             if forecast.load:
@@ -126,6 +127,8 @@ def main() -> None:
                             }
                         )
                     )
+            if pulse:
+                Path(pulse).touch()
             stop.wait(0.2 if work else 3)
 
 

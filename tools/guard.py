@@ -15,7 +15,7 @@ BLOCKED = re.compile(
     r"backups|receipts|dumps|\.git|tmp|target|test-results|playwright-report|\.ssh|\.npmrc|"
     r"\.aws|\.agents|\.cache|\.history|\.coverage[^/]*|\.mypy_cache|\.pytest_cache|\.ruff_cache|"
     r"credentials|credentials\.json|Library|\.local)(?:$|/)|"
-    r"\.(?:pyc|log|db|local|key|pem|p12|crt|srl|csr|dump|bak|bkp|csv|jsonl|zip|gz|tar|tgz|pt|pth|"
+    r"\.(?:pyc|pyz|pyz\.sha256|log|db|local|key|pem|p12|crt|srl|csr|dump|bak|bkp|csv|jsonl|zip|gz|tar|tgz|pt|pth|"
     r"parquet|pkl|joblib|onnx|sqlite3?(?:-wal|-shm)?|xlsx?|pdf|jpg|png|webp|har|map|tsbuildinfo|"
     r"pfx|jks|keystore|cer|der|pickle|safetensors|npz|npy|bin|heic|mov|mp4|dmp|tmp)$"
 )

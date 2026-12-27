@@ -65,3 +65,5 @@ backups/
 .state/
 test-results/
 playwright-report/
+*.pyz
+*.pyz.sha256
