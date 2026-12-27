@@ -1,8 +1,7 @@
-from urllib.parse import urlparse
-
 import httpx
 from pydantic import ValidationError
 
+from ds.adapters.http import address, trust
 from ds.domain.bakery import Conflict, Denied, RuleError
 from ds.domain.planning import Forecast, ForecastQuery, Paths
 from ds.service.forecast import PredictionFailed, match
@@ -19,16 +18,9 @@ class ForecastHttp:
         local: bool = False,
         transport: httpx.BaseTransport | None = None,
     ):
-        target = urlparse(endpoint)
-        if (
-            (target.scheme != "https" and not local)
-            or target.username
-            or target.password
-            or not target.hostname
-        ):
-            raise ValueError("Для прогноза нужен защищённый адрес без ключей")
         self.client = httpx.Client(
-            base_url=endpoint,
+            base_url=address(endpoint, local),
+            verify=trust(),
             timeout=httpx.Timeout(12, connect=2),
             transport=transport,
             trust_env=False,

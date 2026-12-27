@@ -12,6 +12,7 @@ from psycopg import Error
 from psycopg_pool import PoolTimeout
 from pydantic import TypeAdapter
 
+from ds.adapters.http import address, trust
 from ds.adapters.one_c import OneC
 from ds.bootstrap import AccessKey, planning, predictor
 from ds.domain.bakery import RuleError
@@ -31,7 +32,9 @@ def heartbeat(monitor: Monitoring, ctx: Context, url: str) -> None:
     started = perf_counter()
     try:
         ok = (
-            httpx.get(url.rstrip("/") + "/health/ready", timeout=4, trust_env=False).status_code
+            httpx.get(
+                url.rstrip("/") + "/health/ready", timeout=4, trust_env=False, verify=trust()
+            ).status_code
             == 200
         )
     except httpx.TransportError:
@@ -44,9 +47,7 @@ def main() -> None:
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda *_: stop.set())
     clock = UtcClock()
-    api = os.environ["DS_API_URL"]
-    if not local_profile() and not api.startswith("https://"):
-        raise ValueError("Для проверки API нужен защищённый адрес")
+    api = address(os.environ["DS_API_URL"], local_profile())
     with ExitStack() as stack:
         db = Postgres(connection())
         stack.callback(db.close)

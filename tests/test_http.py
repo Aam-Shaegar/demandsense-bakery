@@ -74,6 +74,25 @@ def test_ds08_permissions_and_http(pg, objects):
             a.headers.update(headers)
             b.headers.update(headers)
             assert (await a.post("sessions", json={"credential": "office"})).is_success
+            assert (
+                await a.get("me", headers={"Authorization": "Basic invalid"})
+            ).status_code == 401
+
+            async def parts():
+                yield b" " * 2_500_000
+                yield b" " * 1_500_001
+
+            assert (await a.post("sessions", content=parts())).status_code == 413
+
+            async def payload():
+                yield b'{"credential":'
+                yield b'"invalid"}'
+
+            assert (
+                await a.post(
+                    "sessions", content=payload(), headers={"Content-Type": "application/json"}
+                )
+            ).status_code == 401
             assert (await b.post("sessions", json={"credential": "baker"})).is_success
             assert (await b.get("shifts/day", headers={"X-Store": "s9"})).status_code == 403
             assert (await a.get("shifts/unknown")).status_code == 404
@@ -159,3 +178,22 @@ def test_independent_validator():
                 update={"loads": (LOAD, LOAD.model_copy(update={"id": "b", "trays": 1}))}
             ),
         )
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://example.test",
+        "https:///",
+        "https://example.test/?x=1",
+        "https://example.test/#q",
+        "ftp://example.test",
+        "https://member@example.test",
+    ],
+)
+def test_https_addresses(endpoint):
+    from ds.adapters.http import address
+
+    with pytest.raises(ValueError):
+        address(endpoint, False)
+    assert address("http://127.0.0.1:8000/", True) == "http://127.0.0.1:8000"

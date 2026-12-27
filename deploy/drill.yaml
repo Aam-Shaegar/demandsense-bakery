@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_DB: bakery
+      POSTGRES_PASSWORD_FILE: /run/secrets/owner_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        cp /run/secrets/test_key /tmp/postgres.key
+        chown postgres:postgres /tmp/postgres.key
+        chmod 600 /tmp/postgres.key
+        exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/run/secrets/test_cert -c ssl_key_file=/tmp/postgres.key
+    secrets: [owner_password, test_cert, test_key]
+    ports: ["127.0.0.1::5432"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "bakery"]
+      interval: 2s
+      timeout: 4s
+      retries: 20
+  objects:
+    image: chrislusf/seaweedfs:4.48
+    command: ["mini", "-dir=/data"]
+    env_file: ["${DS_SECRET_DIR:?}/storage.env"]
+  gateway:
+    image: nginx:1.30.0-alpine
+    entrypoint: ["nginx","-g","daemon off;","-c","/run/secrets/drill_conf"]
+    ports: ["127.0.0.1::9443"]
+    secrets: [test_cert, test_key, drill_conf]
+secrets:
+  owner_password: {file: "${DS_SECRET_DIR:?}/owner_password"}
+  test_cert: {file: "${DS_SECRET_DIR:?}/test_cert"}
+  test_key: {file: "${DS_SECRET_DIR:?}/test_key"}
+  drill_conf: {file: ./gateway.conf}

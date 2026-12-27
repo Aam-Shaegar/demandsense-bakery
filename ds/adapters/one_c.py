@@ -1,19 +1,19 @@
-from urllib.parse import urlparse
-
 import httpx
 from pydantic import ValidationError
 
+from ds.adapters.http import address, trust
 from ds.domain.exchange import Catalogue, Confirmation, ExchangeError
 from ds.domain.planning import Document
 
 
 class OneC:
     def __init__(self, url: str, token: str, store: str, local: bool = False):
-        if not token or (urlparse(url).scheme != "https" and not local):
+        if not token:
             raise ValueError("Укажите защищённый адрес 1С и авторизацию")
         self.store = store
         self.client = httpx.Client(
-            base_url=url.rstrip("/") + "/",
+            base_url=address(url, local) + "/",
+            verify=trust(),
             headers={"Authorization": "Bearer " + token},
             timeout=httpx.Timeout(8, connect=2),
             follow_redirects=False,

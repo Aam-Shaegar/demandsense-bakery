@@ -6,7 +6,16 @@ from tools.guard import inspect, scan
 
 
 @pytest.mark.parametrize(
-    "name", [".env", "db/latest.dump", "web/node_modules/file", "../key", "source/model.onnx"]
+    "name",
+    [
+        ".env",
+        "db/latest.dump",
+        "web/node_modules/file",
+        "../key",
+        "source/model.onnx",
+        "authority.srl",
+        "issue.csr",
+    ],
 )
 def test_forbidden(name):
     with pytest.raises(ValueError):

@@ -11,7 +11,7 @@ BLOCKED = re.compile(
     r"(?i)(?:^|/)(?:\.env[^/]*|\.idea|\.vscode|\.DS_Store|__pycache__|\.venv\w*|node_modules|"
     r"data|weights|models|secrets|artifacts|coverage|dist|build|\.state|reports|checkpoints|"
     r"backups|receipts|dumps|\.git|tmp|target)(?:$|/)|"
-    r"\.(?:pyc|log|db|local|key|pem|p12|crt|dump|bak|bkp|csv|jsonl|zip|gz|tar|tgz|pt|pth|"
+    r"\.(?:pyc|log|db|local|key|pem|p12|crt|srl|csr|dump|bak|bkp|csv|jsonl|zip|gz|tar|tgz|pt|pth|"
     r"parquet|pkl|joblib|onnx|sqlite3?|xlsx?|pdf|jpg|png|webp|har|map|tsbuildinfo)$"
 )
 SENSITIVE = re.compile(

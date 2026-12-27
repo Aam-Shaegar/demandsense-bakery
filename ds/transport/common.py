@@ -4,6 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ds.domain.access import Throttled, Unauthorized
 from ds.domain.bakery import Conflict, Denied, Missing, RuleError
@@ -14,7 +15,48 @@ def error_body(status: int, detail: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"detail": detail})
 
 
+MAX_BODY = 4_000_000
+
+
+class UploadLimit:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] != "http"
+            or scope["method"] not in {"POST", "PUT", "PATCH"}
+            or any(k == b"content-length" for k, _ in scope["headers"])
+        ):
+            await self.app(scope, receive, send)
+            return
+        buffer = bytearray()
+        while True:
+            part = await receive()
+            if part["type"] == "http.disconnect":
+                return
+            chunk = part.get("body", b"")
+            if len(buffer) + len(chunk) > MAX_BODY:
+                await error_body(413, "Разбейте выгрузку на части")(scope, receive, send)
+                return
+            buffer.extend(chunk)
+            if not part.get("more_body"):
+                break
+        consumed = False
+
+        async def replay() -> Message:
+            nonlocal consumed
+            if consumed:
+                return await receive()
+            consumed = True
+            return {"type": "http.request", "body": bytes(buffer), "more_body": False}
+
+        await self.app(scope, replay, send)
+
+
 def guard(app: FastAPI, csrf: bool = True) -> None:
+    app.add_middleware(UploadLimit)
+
     @app.middleware("http")
     async def protect(request: Request, call_next):
         if (
@@ -25,7 +67,7 @@ def guard(app: FastAPI, csrf: bool = True) -> None:
         ):
             return error_body(403, "Нужен запрос приложения DemandSense")
         size = request.headers.get("content-length", "0")
-        if not size.isdecimal() or len(size) > 9 or int(size) > 4_000_000:
+        if not size.isdecimal() or len(size) > 9 or int(size) > MAX_BODY:
             return error_body(413, "Разбейте выгрузку на части")
         trace = uuid4().hex
         response = await call_next(request)

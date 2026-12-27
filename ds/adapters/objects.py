@@ -1,9 +1,10 @@
 from hashlib import sha256
-from urllib.parse import urlparse
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
+
+from ds.adapters.http import address
 
 
 class S3:
@@ -15,8 +16,7 @@ class S3:
         local: bool = False,
         profile: str | None = None,
     ):
-        if not local and urlparse(endpoint).scheme != "https":
-            raise ValueError("Для S3 требуется HTTPS")
+        endpoint = address(endpoint, local)
         session = boto3.Session(profile_name=profile)
         self.client = session.client(
             "s3",

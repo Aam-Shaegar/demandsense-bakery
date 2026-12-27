@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from pydantic import Field, SecretStr
 
-from ds.domain.access import Account
+from ds.domain.access import Account, Unauthorized
 from ds.domain.bakery import (
     Card,
     Entity,
@@ -111,6 +111,8 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
         bearer = (
             authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else ""
         )
+        if authorization and not bearer:
+            raise Unauthorized
         return s.access.identify(request.cookies.get("ds_session", ""), bearer)
 
     User = Annotated[Account, Depends(identify)]

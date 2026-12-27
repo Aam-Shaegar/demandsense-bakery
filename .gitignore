@@ -3,6 +3,8 @@
 *.local
 *.key
 *.crt
+*.srl
+*.csr
 *.pem
 *.p12
 *.log

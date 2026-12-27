@@ -60,3 +60,24 @@ capacity:
 .PHONY: restore-check
 restore-check:
 	python tools/local_test.py -s --tb=short tests/resilience.py
+
+RELEASE ?= 1.0.0-rc.1
+.PHONY: images web-image api-image forecast-image training-image
+images: web-image api-image forecast-image training-image
+
+web-image:
+	docker build --target web -t demandsense/web:$(RELEASE) .
+
+api-image:
+	docker build --target api -t demandsense/api:$(RELEASE) .
+	docker build --target admin -t demandsense/admin:$(RELEASE) .
+
+forecast-image:
+	docker build --target forecast -t demandsense/forecast:$(RELEASE) .
+
+training-image:
+	docker build --target training -t demandsense/training:$(RELEASE) .
+
+.PHONY: hosted-check
+hosted-check: images
+	python -m tools.hosted_test --tag $(RELEASE)

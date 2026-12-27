@@ -1,0 +1,112 @@
+name: demandsense-${DS_STAGE:?}
+x-restricted: &restricted
+  read_only: true
+  init: true
+  restart: unless-stopped
+  tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  stop_grace_period: 75s
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "5"}
+x-base: &base
+  DS_PROFILE: hosted
+  DS_S3_ENDPOINT: ${DS_S3_ENDPOINT:?}
+  S3_BUCKET: ${S3_BUCKET:?}
+  DS_CA_FILE: /run/secrets/ca
+  PGSSLROOTCERT: /run/secrets/ca
+  AWS_CA_BUNDLE: /run/secrets/ca
+  AWS_EC2_METADATA_DISABLED: "true"
+x-app: &app
+  <<: *base
+  DS_DATABASE_FILE: /run/secrets/app
+  DS_ML_KEYS: /run/secrets/keys
+  DS_ML_URL: ${DS_ML_URL:?}
+  AWS_SHARED_CREDENTIALS_FILE: /run/secrets/app_storage
+x-health: &health
+  interval: 15s
+  timeout: 8s
+  retries: 4
+  start_period: 15s
+services:
+  web:
+    <<: *restricted
+    image: demandsense/web:${DS_WEB_TAG:?}
+    ports: ["127.0.0.1:${DS_WEB_PORT:?}:8080"]
+    depends_on:
+      api: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health/ready"]
+  api:
+    <<: *restricted
+    image: demandsense/api:${DS_API_TAG:?}
+    environment:
+      <<: *app
+      DS_ACCOUNTS: /run/secrets/accounts
+    secrets: [ca, app, app_storage, keys, accounts]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready',timeout=6)"]
+  worker:
+    <<: *restricted
+    image: demandsense/api:${DS_API_TAG:?}
+    command: ["python", "-m", "ds.worker"]
+    depends_on:
+      api: {condition: service_healthy}
+    environment:
+      <<: *app
+      DS_API_URL: ${DS_API_URL:?}
+      DS_PARTNERS: /run/secrets/partners
+    secrets: [ca, app, app_storage, keys, partners]
+  forecast:
+    <<: *restricted
+    image: demandsense/forecast:${DS_FORECAST_TAG:?}
+    ports: ["127.0.0.1:${DS_FORECAST_PORT:?}:8100"]
+    environment:
+      <<: *base
+      DS_DATABASE_FILE: /run/secrets/forecast
+      DS_ML_ACCOUNTS: /run/secrets/machines
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/forecast_storage
+    secrets: [ca, forecast, forecast_storage, machines]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8100/health/ready',timeout=6)"]
+  training:
+    <<: *restricted
+    profiles: [learning]
+    image: demandsense/training:${DS_TRAINING_TAG:?}
+    entrypoint: ["python", "-m", "ds.trainer"]
+    command: ["--loop"]
+    environment:
+      <<: *base
+      DS_DATABASE_FILE: /run/secrets/training
+      DS_TRAINING_JOBS: /run/secrets/jobs
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/training_storage
+    secrets: [ca, training, training_storage, jobs]
+  migrate:
+    <<: *restricted
+    restart: "no"
+    profiles: [maintenance]
+    image: demandsense/admin:${DS_API_TAG:?}
+    command: ["migrate"]
+    environment:
+      DS_PROFILE: hosted
+      DS_DATABASE_FILE: /run/secrets/owner
+      PGSSLROOTCERT: /run/secrets/ca
+    secrets: [ca, owner]
+secrets:
+  ca: {file: "${DS_SECRET_DIR:?}/ca"}
+  app: {file: "${DS_SECRET_DIR:?}/app"}
+  forecast: {file: "${DS_SECRET_DIR:?}/forecast"}
+  training: {file: "${DS_SECRET_DIR:?}/training"}
+  owner: {file: "${DS_SECRET_DIR:?}/owner"}
+  app_storage: {file: "${DS_SECRET_DIR:?}/app_storage"}
+  forecast_storage: {file: "${DS_SECRET_DIR:?}/forecast_storage"}
+  training_storage: {file: "${DS_SECRET_DIR:?}/training_storage"}
+  accounts: {file: "${DS_SECRET_DIR:?}/accounts"}
+  keys: {file: "${DS_SECRET_DIR:?}/keys"}
+  machines: {file: "${DS_SECRET_DIR:?}/machines"}
+  jobs: {file: "${DS_SECRET_DIR:?}/jobs"}
+  partners: {file: "${DS_SECRET_DIR:?}/partners"}

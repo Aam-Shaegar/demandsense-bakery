@@ -18,7 +18,7 @@ COPY ds/domain ds/domain
 COPY ds/ml ds/ml
 COPY ds/repository ds/repository
 COPY ds/service/ports.py ds/service/
-COPY ds/adapters/objects.py ds/adapters/
+COPY ds/adapters/objects.py ds/adapters/http.py ds/adapters/
 COPY ds/resources.py ds/trainer.py ds/
 USER 10001:10001
 ENTRYPOINT ["python","-m","ds.ml.train"]
@@ -26,7 +26,7 @@ FROM python AS forecast
 COPY --from=forecast-deps /app/.venv .venv
 COPY ds/domain ds/domain
 COPY ds/ml/features.py ds/ml/negative_binomial.py ds/ml/runtime.py ds/ml/
-COPY ds/adapters/objects.py ds/adapters/
+COPY ds/adapters/objects.py ds/adapters/http.py ds/adapters/
 COPY ds/repository ds/repository
 COPY ds/service/access.py ds/service/forecast.py ds/service/releases.py ds/service/ports.py ds/service/snapshots.py ds/service/
 COPY ds/transport/common.py ds/transport/forecast.py ds/transport/
