@@ -11,9 +11,19 @@ import {
 } from "lucide-react";
 import { api, date, time, iso, uid, field, num, elapsed } from "./client";
 import { BreadArt, Dialog, Empty, Field, Product, Reasons } from "./ui";
-import type { Action, Balance, Facts, Load, PanelProps } from "./types";
+import type {
+  BatchAction,
+  Balance,
+  DisplayAction,
+  Facts,
+  Load,
+  PanelProps,
+} from "./types";
 
 const labels: Record<string, string> = {
+  count: "Пересчёт",
+  empty: "Пустая витрина",
+  restock: "Пополнение",
   start: "Запустить выпечку",
   yield: "Записать выход",
   shelf: "Выложить на витрину",
@@ -35,15 +45,16 @@ function step(load: Load, balance: Balance) {
       at: date(batch.started) + load.card.bake * 60000,
       units: load.trays * load.card.tray,
     } as const;
+  const placed = Object.values(batch.placed).reduce((a, b) => a + b, 0);
   const left = Math.min(
-    batch.good - Object.values(batch.placed).reduce((a, b) => a + b, 0),
+    batch.good - placed,
     (balance.lots[load.id]?.quantity ?? 0) -
       (balance.lots[load.id]?.shelf ?? 0),
   );
   return {
     kind: left > 0 ? "shelf" : "done",
     at: date(batch.yielded) + load.card.cool * 60000,
-    units: left,
+    units: left > 0 ? left : placed,
   } as const;
 }
 
@@ -62,13 +73,15 @@ export function Baker(p: PanelProps) {
   const [sku, setSku] = useState("");
   const expired = p.now >= date(shift.end);
   const active = !expired && !balance.closed && p.now >= date(shift.start);
-  const all =
-    approved?.loads
-      .map((load) => ({ load, ...step(load, balance) }))
-      .sort(
-        (a, b) =>
-          Number(a.kind === "done") - Number(b.kind === "done") || a.at - b.at,
-      ) ?? [];
+  const issued = new Map(approved?.loads.map((load) => [load.id, load]));
+  for (const batch of Object.values(balance.batches))
+    issued.set(batch.load.id, batch.load);
+  const all = [...issued.values()]
+    .map((load) => ({ load, ...step(load, balance) }))
+    .sort(
+      (a, b) =>
+        Number(a.kind === "done") - Number(b.kind === "done") || a.at - b.at,
+    );
   const current =
     all.find((x) => x.load.id === selected) ??
     all.find((x) => x.kind !== "done") ??
@@ -119,12 +132,12 @@ export function Baker(p: PanelProps) {
       setError("Осталось выложить " + current.units + " шт.");
       return;
     }
-    const value: Action = {
+    const value: BatchAction = {
       key: uid(),
-      kind: dialog as Action["kind"],
+      kind: dialog as BatchAction["kind"],
       at: iso(p.now),
       batch: current.load.id,
-      plan: approved.revision,
+      plan: balance.batches[current.load.id]?.plan ?? approved.revision,
       units: amount,
       reject,
       reason: reason || undefined,
@@ -202,9 +215,12 @@ export function Baker(p: PanelProps) {
               </div>
               <h2>{card.name}</h2>
               <p>
-                {current.load.trays} противня × {card.tray} шт. ·{" "}
-                {current.load.trays * card.tray} изделий
+                Противни · {current.load.trays} × {card.tray} шт. · Всего{" "}
+                {current.load.trays * card.tray} шт.
               </p>
+              {!!balance.batches[current.load.id]?.reject && (
+                <p>Брак · {balance.batches[current.load.id].reject} шт.</p>
+              )}
               {card.sku.includes("croissant") && <BreadArt />}
               <div className="timer">
                 <span>
@@ -254,7 +270,7 @@ export function Baker(p: PanelProps) {
                   управляющим.
                 </p>
                 {approved.advice.forecast?.items
-                  .filter((i) => i.sku_id === card.sku)
+                  .filter((i) => i.sku_id === card.sku && i.status === "ok")
                   .map((i) => (
                     <p key={i.sku_id}>
                       Спрос до закрытия · {i.p10}–{i.p90} шт., медиана {i.p50}.
@@ -279,8 +295,7 @@ export function Baker(p: PanelProps) {
                   <div>
                     <strong>{row.load.card.name}</strong>
                     <small>
-                      {labels[row.kind]} · {row.load.trays * row.load.card.tray}{" "}
-                      шт.
+                      {labels[row.kind]} · {row.units} шт.
                     </small>
                   </div>
                   {row.kind === "done" ? <Check /> : <ChevronRight />}
@@ -311,7 +326,7 @@ export function Baker(p: PanelProps) {
               </button>
             )}
             <button
-              disabled={!active || !p.online || !choices.size}
+              disabled={!active || (!p.online && !approved) || !choices.size}
               onClick={() => open("check")}
             >
               Пересчёт и наличие
@@ -350,7 +365,9 @@ export function Baker(p: PanelProps) {
                     <td>
                       <button
                         className="text"
-                        disabled={!active || !lot.quantity || !p.online}
+                        disabled={
+                          !active || !lot.quantity || (!p.online && !approved)
+                        }
                         onClick={() => {
                           setSku(lot.batch);
                           open("move");
@@ -387,13 +404,15 @@ export function Baker(p: PanelProps) {
                 <b>{time(e.at, tz)}</b>
                 <div>
                   {labels[e.detail.kind]} ·{" "}
-                  {e.detail.load?.card.name ?? e.detail.batch?.slice(0, 8)} ·{" "}
-                  {e.detail.units ?? e.detail.good ?? e.detail.load?.trays}
+                  {e.detail.load?.card.name ??
+                    e.detail.batch?.slice(0, 8) ??
+                    e.detail.sku}{" "}
+                  · {e.detail.units ?? e.detail.good ?? e.detail.load?.trays}
                   <small>
                     {e.actor} · v{e.revision} {e.detail.reason}
                   </small>
                 </div>
-                {e.detail.kind !== "start" && !balance.closed && (
+                {e.detail.batch && !balance.closed && (
                   <button
                     className="text"
                     onClick={() => {
@@ -460,24 +479,23 @@ export function Baker(p: PanelProps) {
         <Dialog title="Движение партии" close={close}>
           <form
             className="fields"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
-              void post(
-                "/actions",
-                [
-                  {
-                    key: uid(),
-                    kind: field(f, "kind"),
-                    batch: sku,
-                    at: iso(p.now),
-                    units: num(f, "units"),
-                    reason: field(f, "reason"),
-                    plan: approved?.revision ?? 1,
-                  },
-                ],
-                "Движение зарегистрировано",
-              );
+              const item: BatchAction = {
+                key: uid(),
+                kind: field(f, "kind") === "waste" ? "waste" : "transfer_out",
+                batch: sku,
+                at: iso(p.now),
+                units: num(f, "units"),
+                reject: 0,
+                reason: field(f, "reason"),
+                plan: approved?.revision ?? 1,
+              };
+              if (!approved)
+                await post("/actions", [item], "Движение зарегистрировано");
+              else if (await p.record(item)) close();
+              else setError("Проверьте количество и причину движения.");
             }}
           >
             <label>
@@ -513,6 +531,37 @@ export function Baker(p: PanelProps) {
               const f = new FormData(e.currentTarget);
               const kind = field(f, "kind");
               const units = kind === "empty" ? 0 : num(f, "units");
+              if (dialog === "check" && approved) {
+                if (kind === "restock" && units <= 0) {
+                  setError("Укажите положительный остаток после пополнения");
+                  return;
+                }
+                const product = field(f, "sku");
+                const expected = Object.values(balance.lots)
+                  .filter(
+                    (lot) => lot.sku === product && date(lot.expires) > p.now,
+                  )
+                  .reduce((n, lot) => n + lot.shelf, 0);
+                if (
+                  await p.record({
+                    kind: kind as DisplayAction["kind"],
+                    key: uid(),
+                    at: iso(p.now),
+                    sku: product,
+                    units,
+                  })
+                ) {
+                  close();
+                  if (units !== expected)
+                    p.notify(
+                      "Расхождение с учётом планшета · " +
+                        (units - expected) +
+                        " шт. Сверьте кассу и журнал.",
+                      true,
+                    );
+                } else setError("Проверьте количество и статус смены");
+                return;
+              }
               const detail =
                 dialog === "opening"
                   ? {

@@ -25,7 +25,7 @@ from ds.domain.observations import Signal
 from ds.domain.pilot import Day, Design, Trial
 from ds.domain.releases import Deployment
 from ds.service.access import Access
-from ds.service.actions import Action, RecordBatchAction
+from ds.service.actions import RecordBatchAction, TabletAction
 from ds.service.closing import CloseRequest, CloseShift, Review
 from ds.service.desk import Desk, Resources
 from ds.service.exchange import CashRegister, CatalogueImport, Jobs
@@ -205,7 +205,7 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
 
     @app.post("/api/v1/shifts/{id}/actions")
     def actions(
-        id: Id, ctx: Ctx, values: Annotated[list[Action], Field(min_length=1, max_length=250)]
+        id: Id, ctx: Ctx, values: Annotated[list[TabletAction], Field(min_length=1, max_length=250)]
     ):
         balance = s.actions.execute(ctx, id, values)
         return {"accepted": [a.key for a in values], "conflicts": balance.conflicts}

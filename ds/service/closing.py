@@ -136,9 +136,13 @@ class Review:
             item = old.detail
             detail: Movement | Yield
             if isinstance(item, Yield):
-                detail = Yield(batch=item.batch, good=units, reject=reject, reason=reason)
+                detail = Yield(
+                    plan=item.plan, batch=item.batch, good=units, reject=reject, reason=reason
+                )
             elif isinstance(item, Movement) and not reject:
-                detail = Movement(kind=item.kind, batch=item.batch, units=units, reason=reason)
+                detail = Movement(
+                    kind=item.kind, plan=item.plan, batch=item.batch, units=units, reason=reason
+                )
             else:
                 raise RuleError("Укажите корректируемый выход или движение")
             new = Event(

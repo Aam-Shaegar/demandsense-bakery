@@ -97,6 +97,7 @@ function App() {
   };
   function problem(e: unknown) {
     if (e instanceof Failure && e.status === 401) {
+      void storage.lock().catch((error) => notify(message(error), true));
       setProfile(undefined);
       setWork(undefined);
     }
@@ -119,7 +120,16 @@ function App() {
         (s) => date(s.start) <= date(user.now) && date(s.end) > date(user.now),
       ) ??
       selected.shifts.at(-1);
-    const result = await storage.flush(user.network, user.actor);
+    const result = await storage
+      .flush(user.network, user.actor)
+      .catch(async (error) => {
+        if (!(error instanceof Failure) || [401, 403].includes(error.status)) {
+          await storage.lock();
+          setProfile(undefined);
+          setWork(undefined);
+        }
+        throw error;
+      });
     if (result?.conflicts.length)
       notify("Факт принят. Старшему нужно разобрать отменённое задание.", true);
     if (!active) {
@@ -214,7 +224,16 @@ function App() {
           setOnline(false);
         } else problem(e);
       } else if (e instanceof Failure && e.status === 401) {
+        const waiting = await storage.lock();
+        if (waiting)
+          notify(
+            "Ожидают отправки · " +
+              waiting +
+              ". Войдите под своей учётной записью.",
+            true,
+          );
         if (
+          !waiting &&
           location.search === "?training" &&
           (await api<Connection>("info")).training
         ) {
@@ -260,6 +279,20 @@ function App() {
       problem(e);
     }
   }
+  useEffect(() => {
+    if (online || !work) return;
+    const data = work.view.data;
+    const now = date(data.as_of) + tick - work.synced;
+    if (now >= date(data.shift.end) || tick < work.synced - 1000) {
+      setWork(undefined);
+      setProfile(undefined);
+      void storage.restore().catch(problem);
+      notify(
+        "Срок плана истёк. Подключитесь к сети для отправки очереди.",
+        true,
+      );
+    }
+  }, [online, tick, work]);
   const msg = toast && (
     <div
       role={toast.error ? "alert" : "status"}

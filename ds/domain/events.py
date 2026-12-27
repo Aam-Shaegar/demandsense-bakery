@@ -32,6 +32,7 @@ class Start(Entity):
 
 
 class Yield(Entity):
+    plan: Positive | None = None
     kind: Literal["yield"] = "yield"
     batch: Id
     good: Count
@@ -40,6 +41,7 @@ class Yield(Entity):
 
 
 class Movement(Entity):
+    plan: Positive | None = None
     kind: Literal["shelf", "waste", "transfer_out"]
     batch: Id
     units: Positive
@@ -68,6 +70,12 @@ class Check(Entity):
     sku: Id
     units: Count = 0
     reason: Label | None = None
+
+    @model_validator(mode="after")
+    def valid_count(self) -> Self:
+        if (self.kind == "empty" and self.units) or (self.kind == "restock" and not self.units):
+            raise ValueError("Для пустой витрины нужно 0, для пополнения положительное число")
+        return self
 
 
 class Recount(Entity):
@@ -150,7 +158,9 @@ def replay(events: list[Event]) -> Balance:
         elif isinstance(item, Start):
             if item.load.id in batches:
                 raise RuleError("Партия уже начата")
-            batches[item.load.id] = Batch.start(item.load, event.at, event.actor)
+            batches[item.load.id] = Batch.start(item.load, event.at, event.actor).model_copy(
+                update={"plan": item.plan}
+            )
             if item.issue:
                 issues[event.key] = item.load.id
         elif isinstance(item, Yield | Movement):

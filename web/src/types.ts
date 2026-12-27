@@ -98,6 +98,7 @@ export type Plan = {
   };
 };
 export type Batch = {
+  plan?: number | null;
   load: Load;
   started: string;
   author: string;
@@ -151,6 +152,7 @@ export type Facts = {
   detail: {
     kind: string;
     batch?: string;
+    sku?: string;
     units?: number;
     good?: number;
     reject?: number;
@@ -183,7 +185,7 @@ export type Profile = {
   now: string;
   stores: { store: Store; shifts: ShiftRef[] }[];
 };
-export type Action = {
+export type BatchAction = {
   key: string;
   kind: "start" | "yield" | "shelf" | "waste" | "transfer_out";
   at: string;
@@ -193,6 +195,14 @@ export type Action = {
   reject: number;
   reason?: string;
 };
+export type DisplayAction = {
+  key: string;
+  kind: "count" | "empty" | "restock";
+  sku: string;
+  at: string;
+  units: number;
+};
+export type Action = BatchAction | DisplayAction;
 export type Connection = { training: boolean; automatic: boolean };
 export type Work = {
   profile: Profile;

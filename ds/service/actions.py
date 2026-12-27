@@ -1,6 +1,9 @@
+from collections.abc import Sequence
 from datetime import timedelta
 from hashlib import sha256
-from typing import Literal
+from typing import Annotated, Literal, Self
+
+from pydantic import Field, model_validator
 
 from ds.domain.bakery import (
     Conflict,
@@ -9,12 +12,13 @@ from ds.domain.bakery import (
     Id,
     Instant,
     Label,
+    Load,
     Missing,
     Positive,
     RuleError,
 )
-from ds.domain.events import Balance, Event, Movement, Start, Yield, replay
-from ds.domain.planning import Document
+from ds.domain.events import Balance, Check, Event, Movement, Start, Yield, replay
+from ds.domain.planning import Document, Inputs
 from ds.service.ports import Context, Transactions, UnitOfWork
 
 
@@ -66,6 +70,24 @@ class Action(Entity):
     reject: Count = 0
     reason: Label | None = None
 
+    @model_validator(mode="after")
+    def valid_amounts(self) -> Self:
+        if self.kind == "start" and self.units:
+            raise ValueError("Количество для запуска берётся из задания")
+        if self.kind != "yield" and self.reject:
+            raise ValueError("Брак указывают при выходе партии")
+        if self.reason is not None and not self.reason.strip():
+            raise ValueError("Причина не может состоять из пробелов")
+        return self
+
+
+class DisplayAction(Check):
+    key: Id
+    at: Instant
+
+
+type TabletAction = Annotated[Action | DisplayAction, Field(discriminator="kind")]
+
 
 def queue_document(tx: UnitOfWork, ctx: Context, event: Event, balance: Balance) -> None:
     item = event.detail
@@ -91,55 +113,66 @@ def queue_document(tx: UnitOfWork, ctx: Context, event: Event, balance: Balance)
     tx.enqueue("account", document.id, document.model_dump(mode="json"))
 
 
+def issued(tx: UnitOfWork, shift: str, plan: int, batch: str) -> Load:
+    version = tx.plans.get(shift, plan, approved=True)
+    load = next((v for v in version.loads if v.id == batch), None) if version else None
+    if not load:
+        raise Missing("Нет задания в утверждённой редакции")
+    return load
+
+
+def tablet_detail(
+    tx: UnitOfWork, data: Inputs, action: TabletAction, old: Event | None
+) -> Start | Movement | Yield | Check:
+    if isinstance(action, DisplayAction):
+        if not old and action.sku not in data.cards:
+            raise Missing("Нет действующей карты")
+        return Check.model_validate(action.model_dump(exclude={"key", "at"}))
+    if action.kind == "start":
+        load = issued(tx, data.shift.id, action.plan, action.batch)
+        issue = not data.approved or load not in data.approved.loads
+        if old and isinstance(old.detail, Start):
+            issue = old.detail.issue
+        if abs(action.at - load.start) > timedelta(minutes=5) and not action.reason:
+            raise RuleError("Укажите причину изменения времени")
+        return Start(load=load, plan=action.plan, issue=issue, reason=action.reason)
+    if action.kind == "yield":
+        if action.reject and not action.reason:
+            raise RuleError("Укажите причину брака")
+        return Yield(
+            batch=action.batch,
+            plan=action.plan,
+            good=action.units,
+            reject=action.reject,
+            reason=action.reason,
+        )
+    if not action.units:
+        raise RuleError("Укажите количество")
+    return Movement(
+        kind=action.kind,
+        plan=action.plan,
+        batch=action.batch,
+        units=action.units,
+        reason=action.reason,
+    )
+
+
 class RecordBatchAction:
     def __init__(self, transactions: Transactions):
         self.transactions = transactions
 
-    def execute(self, ctx: Context, shift: str, actions: list[Action]) -> Balance:
+    def execute(self, ctx: Context, shift: str, actions: Sequence[TabletAction]) -> Balance:
         ctx.require("baker", "lead")
         with self.transactions(ctx) as tx:
             data = tx.inputs(shift, lock=True)
-            balance = data.balance
+            inserted: list[Event] = []
             for action in actions:
                 old = tx.events.get("tablet", action.key, 1)
-                if not old and balance.closed:
+                if not old and data.balance.closed:
                     raise Conflict("Смена закрыта. Обратитесь к старшему")
                 if not data.shift.contains(action.at) or action.at > ctx.now:
                     raise RuleError("Факт вне смены или в будущем")
-                detail: Start | Movement | Yield
-                if action.kind == "start":
-                    plan = tx.plans.get(shift, action.plan, approved=True)
-                    load = (
-                        next((v for v in plan.loads if v.id == action.batch), None)
-                        if plan
-                        else None
-                    )
-                    if not load:
-                        raise Missing("Нет задания в утверждённой редакции")
-                    issue = not data.approved or load not in data.approved.loads
-                    if old and isinstance(old.detail, Start):
-                        issue = old.detail.issue
-                    if abs(action.at - load.start) > timedelta(minutes=5) and not action.reason:
-                        raise RuleError("Укажите причину изменения времени")
-                    detail = Start(load=load, plan=action.plan, issue=issue, reason=action.reason)
-                elif action.kind == "yield":
-                    if action.reject and not action.reason:
-                        raise RuleError("Укажите причину брака")
-                    detail = Yield(
-                        batch=action.batch,
-                        good=action.units,
-                        reject=action.reject,
-                        reason=action.reason,
-                    )
-                else:
-                    if not action.units:
-                        raise RuleError("Укажите количество")
-                    detail = Movement(
-                        kind=action.kind,
-                        batch=action.batch,
-                        units=action.units,
-                        reason=action.reason,
-                    )
+                detail = tablet_detail(tx, data, action, old)
                 event = Event(
                     shift=shift,
                     key=action.key,
@@ -150,8 +183,30 @@ class RecordBatchAction:
                     detail=detail,
                 )
                 if tx.events.append(event):
-                    balance = project(tx, ctx, shift)
-                    queue_document(tx, ctx, event, balance)
-                    tx.audit(action.kind, action.key, {"batch": action.batch, "plan": action.plan})
+                    inserted.append(event)
+                    fields = (
+                        {"sku": action.sku}
+                        if isinstance(action, DisplayAction)
+                        else {"batch": action.batch, "plan": action.plan}
+                    )
+                    tx.audit(action.kind, action.key, fields)
+            balance = project(tx, ctx, shift) if inserted else data.balance
+            for event in inserted:
+                item = event.detail
+                if (
+                    isinstance(item, Yield | Movement)
+                    and item.plan
+                    and item.kind in {"yield", "shelf"}
+                ):
+                    load = issued(tx, shift, item.plan, item.batch)
+                    batch = balance.batches[item.batch]
+                    if load not in (
+                        batch.load,
+                        batch.load.model_copy(update={"start": batch.started}),
+                    ):
+                        raise Conflict("Задание отличается от начатой партии")
+                queue_document(tx, ctx, event, balance)
+            if any(isinstance(e.detail, Check) for e in inserted) and data.shift.contains(ctx.now):
+                tx.enqueue("replan", f"tablet:{inserted[0].key}", {"shift": shift})
             tx.commit()
             return balance

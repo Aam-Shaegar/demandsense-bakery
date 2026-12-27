@@ -135,6 +135,20 @@ def test_ds08_permissions_and_http(pg, objects):
                 assert result.json() == {"accepted": ["action1"], "conflicts": ["action1"]}
             facts = (await a.get("shifts/day")).json()
             assert len(facts["data"]["balance"]["batches"]) == 1
+            assert facts["data"]["balance"]["batches"]["a"]["plan"] == 2
+            clock.at = LOAD.ready
+            output = {
+                "key": "yield2",
+                "kind": "yield",
+                "at": LOAD.finish.isoformat(),
+                "batch": "a",
+                "plan": 2,
+                "units": 12,
+            }
+            placement = output | {"key": "placement", "kind": "shelf", "at": LOAD.ready.isoformat()}
+            actions = await b.post("shifts/day/actions", json=[output, placement])
+            assert actions.json() == {"accepted": ["yield2", "placement"], "conflicts": ["action1"]}
+            assert (await a.get("shifts/day")).json()["data"]["balance"]["lots"]["a"]["shelf"] == 12
             assert (
                 await a.post(
                     "shifts/day/resolve/action1", json={"reason": "Реальный запуск подтверждён"}

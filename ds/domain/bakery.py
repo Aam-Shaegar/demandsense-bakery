@@ -197,6 +197,7 @@ class Plan(Entity):
 
 
 class Batch(Entity):
+    plan: Positive | None = None
     load: Load
     started: Instant
     author: Id

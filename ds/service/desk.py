@@ -54,13 +54,37 @@ class Desk:
                 masked["cards"] = {}
                 masked["balance"]["revenue"] = 0
                 masked["balance"]["sales"] = {}
-                masked["shift"]["reserves"] = []
+                masked["shift"].update({"reserves": [], "change_cost": 0, "overtime_cost": 0})
                 for oven in masked["shift"]["ovens"]:
                     oven["start_cost"] = 0
                 loads = [b["load"] for b in masked["balance"]["batches"].values()]
                 if masked["approved"]:
                     loads.extend(masked["approved"]["loads"])
-                    masked["approved"]["advice"] = {}
+                    prediction = masked["approved"]["advice"].get("forecast")
+                    masked["approved"]["advice"] = (
+                        {
+                            "forecast": {
+                                "source": prediction["source"],
+                                "fallback": prediction["fallback"],
+                                "items": [
+                                    {
+                                        k: item[k]
+                                        for k in (
+                                            "sku_id",
+                                            "p10",
+                                            "p50",
+                                            "p90",
+                                            "status",
+                                            "deficit",
+                                        )
+                                    }
+                                    for item in prediction["items"]
+                                ],
+                            }
+                        }
+                        if prediction
+                        else {}
+                    )
                     masked["approved"]["reason"] = "Утверждено управляющим"
                     for field in ("snapshot", "scenario", "model"):
                         masked["approved"][field] = None
