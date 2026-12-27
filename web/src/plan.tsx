@@ -58,12 +58,14 @@ function startChoices(shift: Shift, tz: string) {
 }
 
 export function NewShift({
+  serverNow,
   base,
   store,
   close,
   onSave,
 }: {
   base?: Shift;
+  serverNow: number;
   store: Store;
   close: () => void;
   onSave: (shift: Shift) => Promise<void>;
@@ -71,9 +73,16 @@ export function NewShift({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const tz = store.timezone;
-  const tomorrow = new Date(
-    (base ? date(base.start) : Date.now()) + 86400000,
+  const localDay = new Date(
+    Math.max(serverNow, base ? date(base.start) : serverNow),
   ).toLocaleDateString("sv-SE", { timeZone: tz });
+  const tomorrow = iso(Date.parse(localDay + "T00:00:00Z") + 86400000).slice(
+    0,
+    10,
+  );
+  const [ymd, setDay] = useState(tomorrow);
+  const [opens, setOpen] = useState(base ? time(base.start, tz) : "08:00");
+  const [closes, setClose] = useState(base ? time(base.end, tz) : "19:00");
   const moment = (ymd: string, hm: string) => {
     const midnight = Date.parse(ymd + "T00:00:00Z");
     for (let i = -840; i < 2160; i += 5) {
@@ -136,7 +145,13 @@ export function NewShift({
         <div className="grid2">
           <label>
             Дата
-            <input name="date" type="date" defaultValue={tomorrow} required />
+            <input
+              name="date"
+              type="date"
+              value={ymd}
+              onChange={(e) => setDay(e.target.value)}
+              required
+            />
           </label>
           <Field
             name="people"
@@ -151,7 +166,8 @@ export function NewShift({
               step="300"
               required
               name="start"
-              defaultValue={base ? time(base.start, tz) : "08:00"}
+              value={opens}
+              onChange={(e) => setOpen(e.target.value)}
             />
           </label>
           <label>
@@ -161,7 +177,8 @@ export function NewShift({
               step="300"
               required
               name="end"
-              defaultValue={base ? time(base.end, tz) : "19:00"}
+              value={closes}
+              onChange={(e) => setClose(e.target.value)}
             />
           </label>
           {!base && (
@@ -183,6 +200,17 @@ export function NewShift({
             </>
           )}
         </div>
+        {ymd && opens && closes && (
+          <strong aria-live="polite">
+            {new Date(ymd + "T00:00:00Z").toLocaleDateString("ru-RU", {
+              timeZone: "UTC",
+              day: "numeric",
+              month: "long",
+              year: "numeric",
+            })}{" "}
+            · {opens}–{closes}
+          </strong>
+        )}
         {base && (
           <p>
             Печи, заготовки и вместимость скопируются из выбранной смены. Заказы

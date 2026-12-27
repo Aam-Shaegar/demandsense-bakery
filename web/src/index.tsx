@@ -87,6 +87,7 @@ function App() {
   const [tick, setTick] = useState(Date.now());
   const [newShift, setNewShift] = useState(false);
   const [emptyStore, setEmptyStore] = useState("");
+  const [receivedAt, setReceivedAt] = useState(Date.now());
   const timer = useRef<number>(0);
   const sequence = useRef(0);
   const notify = (msg: string, error = false) => {
@@ -114,12 +115,16 @@ function App() {
       user.stores.find((x) => x.store.id === store) ?? user.stores[0];
     if (!selected || !available.length)
       throw new Error("Попросите администратора назначить точку и роль");
+    const calendar = [...selected.shifts].sort(
+      (a, b) => date(a.start) - date(b.start),
+    );
     const active =
       selected.shifts.find((s) => s.id === shift) ??
       selected.shifts.find(
         (s) => date(s.start) <= date(user.now) && date(s.end) > date(user.now),
       ) ??
-      selected.shifts.at(-1);
+      calendar.find((s) => date(s.start) > date(user.now)) ??
+      calendar.at(-1);
     const result = await storage
       .flush(user.network, user.actor)
       .catch(async (error) => {
@@ -130,10 +135,15 @@ function App() {
         }
         throw error;
       });
+    if (seq !== sequence.current) return;
     if (result?.conflicts.length)
       notify("Факт принят. Старшему нужно сверить расхождения смены.", true);
     if (!active) {
+      await storage.lock();
+      if (seq !== sequence.current) return;
+      setOnline(true);
       setProfile(user);
+      setReceivedAt(Date.now());
       setEmptyStore(selected.store.id);
       setWork(undefined);
       return;
@@ -148,6 +158,7 @@ function App() {
       info: caps,
     };
     await storage.remember(value);
+    if (seq !== sequence.current) return;
     setTick(Date.now());
     setProfile(user);
     setWork(value);
@@ -159,7 +170,7 @@ function App() {
     );
   }
   const sync = async () =>
-    refresh(work?.view.data.store.id, work?.view.data.shift.id);
+    refresh(work?.view.data.store.id ?? emptyStore, work?.view.data.shift.id);
   async function run(task: () => Promise<unknown>, success: string) {
     if (busy) return false;
     setBusy(true);
@@ -256,7 +267,7 @@ function App() {
   useEffect(() => {
     const down = () => setOnline(false);
     const up = () => {
-      if (work) void sync().catch(problem);
+      if (profile) void sync().catch(problem);
       else void initial().catch(problem);
     };
     window.addEventListener("offline", down);
@@ -265,7 +276,7 @@ function App() {
       window.removeEventListener("offline", down);
       window.removeEventListener("online", up);
     };
-  }, [work]);
+  }, [work, profile, emptyStore]);
   async function logout() {
     try {
       if (!navigator.onLine)
@@ -393,7 +404,7 @@ function App() {
   const tz = selected.store.timezone;
   const now = work
     ? date(work.view.data.as_of) + Math.max(tick - work.synced, 0)
-    : tick;
+    : date(profile.now) + Math.max(tick - receivedAt, 0);
   const panel = work
     ? ({
         work,
@@ -547,6 +558,7 @@ function App() {
         {newShift && (
           <NewShift
             base={data?.shift}
+            serverNow={now}
             store={selected.store}
             close={() => setNewShift(false)}
             onSave={async (shift) => {
