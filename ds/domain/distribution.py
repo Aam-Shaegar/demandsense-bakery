@@ -37,7 +37,7 @@ def summarize(
         available = frame.data.balance.on_shelf(sku, query.start)
         reserved = sum(
             r.units
-            for r in frame.data.shift.reserves
+            for r in frame.data.balance.pending(frame.data.shift)
             if r.sku == sku and query.start <= r.due < query.until
         )
         deficit = fsum(w for units, w in totals if units + reserved > available)

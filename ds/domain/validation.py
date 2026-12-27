@@ -107,7 +107,7 @@ class PlanValidator:
                 quantity = sum(units for ready, expires, units in groups if ready <= at < expires)
                 if quantity > shift.shelf_limit.get(sku, 0):
                     raise RuleError(f"Превышена вместимость витрины для {sku}")
-        for order in sorted(shift.reserves, key=lambda r: r.due):
+        for order in sorted(data.balance.pending(shift), key=lambda r: r.due):
             if order.due < data.as_of:
                 continue
             need = order.units

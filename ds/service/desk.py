@@ -54,6 +54,7 @@ class Desk:
                 masked["cards"] = {}
                 masked["balance"]["revenue"] = 0
                 masked["balance"]["sales"] = {}
+                masked["balance"]["fulfilled"] = {}
                 masked["shift"].update({"reserves": [], "change_cost": 0, "overtime_cost": 0})
                 for oven in masked["shift"]["ovens"]:
                     oven["start_cost"] = 0
@@ -123,6 +124,12 @@ class Desk:
                 data.shift.model_dump()
                 | {"ovens": ovens, "reserves": change.reserves, "blanks": change.blanks}
             )
+            orders = {r.id: r for r in revised.reserves}
+            for previous in data.shift.reserves:
+                given = data.balance.fulfilled.get(previous.id, 0)
+                current = orders.get(previous.id)
+                if given and (not current or current.sku != previous.sku or current.units < given):
+                    raise Conflict("Уже выданную часть заказа нельзя снять или перенести")
             tx.revise_shift(revised, change.generation)
             tx.audit("resources", shift, {"reason": change.reason, "generation": change.generation})
             tx.enqueue("replan", f"resources:{shift}:{change.generation}", {"shift": shift})

@@ -37,6 +37,7 @@ class CapacityModel:
         self.end = floor(self.tick(self.shift.end))
         self.now = max(ceil(self.tick(data.as_of)), 0)
         self.fixed = data.fixed
+        self.reserves = data.balance.pending(data.shift)
         self.initial = inventory(data, self.fixed)
         self.assignments: list[Assignment] = []
         self.baking: dict[str, list] = defaultdict(list)
@@ -102,9 +103,7 @@ class CapacityModel:
         if not candidates or available <= 0 or first > last:
             return
         max_trays = max(oven.trays for oven in candidates)
-        order = sum(
-            r.units for r in self.shift.reserves if r.sku == sku and r.due >= self.data.as_of
-        )
+        order = sum(r.units for r in self.reserves if r.sku == sku and r.due >= self.data.as_of)
         batches = min(
             available,
             ceil(max(target, order) / (max_trays * card.tray))
@@ -213,7 +212,7 @@ class CapacityModel:
     def orders(self) -> None:
         model = self.model
         reservations: dict[str, list] = defaultdict(list)
-        for r in self.shift.reserves:
+        for r in self.reserves:
             if r.due >= self.data.as_of:
                 reservations[r.sku].append(r)
         for sku, orders in reservations.items():

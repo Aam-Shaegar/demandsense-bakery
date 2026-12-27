@@ -121,6 +121,7 @@ export type Lot = {
   expires: string;
 };
 export type Balance = {
+  fulfilled?: Record<string, number>;
   lots: Record<string, Lot>;
   sales: Record<string, { batch: string; units: number; estimated: boolean }[]>;
   batches: Record<string, Batch>;

@@ -52,6 +52,7 @@ class CashRegister:
                 raise RuleError("Недопустимая отметка полноты кассы")
             key, digest = archive(ctx, self.objects, upload.model_dump(mode="json"))
             mapping = {(m.code, m.unit): m for m in tx.exchange.mappings()}
+            reservations = {r.id: r.sku for r in data.shift.reserves}
             unmatched = accepted = 0
             for line in upload.lines:
                 if not data.shift.contains(line.at):
@@ -69,6 +70,10 @@ class CashRegister:
                     tx.exchange.review(shift, line, "Нужна привязка товара, упаковки или карты")
                     unmatched += 1
                     continue
+                if line.order_id and reservations.get(line.order_id) != pair.sku:
+                    tx.exchange.review(shift, line, "Сверьте заказ смены и код изделия")
+                    unmatched += 1
+                    continue
                 if line.kind == "cancel" and (
                     line.revision < 2 or not tx.events.get("pos", line.key, line.revision - 1)
                 ):
@@ -81,6 +86,7 @@ class CashRegister:
                     amount=line.amount,
                     discount=line.discount,
                     reserved=line.reserved,
+                    order_id=line.order_id,
                     batch=line.batch,
                     reference=line.reference,
                 )
@@ -99,6 +105,7 @@ class CashRegister:
                 accepted += tx.events.append(event)
                 tx.exchange.review(shift, line, None)
             balance = project(tx, ctx, shift)
+            balance.pending(data.shift)
             tx.exchange.uploaded(
                 shift, key, digest, len(upload.lines), unmatched, upload.complete_to
             )

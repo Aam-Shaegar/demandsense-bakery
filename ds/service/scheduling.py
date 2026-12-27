@@ -47,7 +47,7 @@ def targets(run: Run, usable: set[str]) -> Iterator[dict[str, int]]:
     for lot in inventory(data, data.fixed):
         if lot.ready <= run.query.until and lot.expires >= run.query.until:
             ready[lot.card.sku] += lot.units
-    for order in data.shift.reserves:
+    for order in data.balance.pending(data.shift):
         if order.due >= data.as_of:
             ready[order.sku] -= order.units
     levels = {}
@@ -312,7 +312,7 @@ class Planner:
         except TimeoutError:
             return self.timeout(run, usable)
         if not options:
-            if run.data.shift.reserves:
+            if run.data.balance.pending(run.data.shift):
                 raise RuleError(
                     "Конфликт печи и предзаказа. Проверьте занятость, срок готовности, заготовки и сотрудников"
                 )

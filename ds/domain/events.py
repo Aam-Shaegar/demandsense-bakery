@@ -14,7 +14,9 @@ from ds.domain.bakery import (
     Money,
     Positive,
     Preparation,
+    Reserve,
     RuleError,
+    Shift,
 )
 from ds.domain.stock import Allocation, Lot, StockLedger
 
@@ -66,9 +68,12 @@ class Sale(Entity):
     reserved: Count = 0
     batch: Id | None = None
     reference: Id | None = None
+    order_id: Id | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def valid_sale(self) -> Self:
+        if self.order_id and (self.kind != "sale" or self.reserved == 0):
+            raise ValueError("Номер заказа допустим для продажи по резерву")
         if self.reserved > self.units or (self.kind == "refund" and not self.reference):
             raise ValueError("Неверный резерв или возврат без исходной продажи")
         return self
@@ -134,6 +139,17 @@ class Balance(Entity):
     waste: int
     conflicts: tuple[str, ...]
     closed: bool
+    fulfilled: dict[Id, Positive] = Field(default_factory=dict)
+
+    def pending(self, shift: Shift) -> tuple[Reserve, ...]:
+        remaining = []
+        for order in shift.reserves:
+            units = order.units - self.fulfilled.get(order.id, 0)
+            if units < 0:
+                raise RuleError("Выдача превышает объём заказа")
+            if units:
+                remaining.append(order.model_copy(update={"units": units}))
+        return tuple(remaining)
 
     @property
     def committed(self) -> set[str]:
@@ -150,6 +166,7 @@ def replay(events: list[Event]) -> Balance:
     sales: dict[str, list[Allocation]] = {}
     paid: dict[str, tuple[str, int, int]] = {}
     issues: dict[str, str] = {}
+    fulfilled: dict[str, int] = {}
     revenue = sold = produced = waste = 0
     closed = False
     order = {
@@ -219,6 +236,8 @@ def replay(events: list[Event]) -> Balance:
                 sold -= item.units
             else:
                 if item.kind == "sale":
+                    if item.order_id:
+                        fulfilled[item.order_id] = fulfilled.get(item.order_id, 0) + item.reserved
                     sales[event.key] = ledger.allocate_sale(
                         item.sku, item.units, event.at, item.batch
                     )
@@ -248,4 +267,5 @@ def replay(events: list[Event]) -> Balance:
         waste=waste,
         conflicts=tuple(issues),
         closed=closed,
+        fulfilled=fulfilled,
     )

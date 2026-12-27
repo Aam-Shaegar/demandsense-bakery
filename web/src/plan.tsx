@@ -807,7 +807,10 @@ export function PlanDay(p: PanelProps) {
                   <span>
                     {cards[o.sku]?.name ?? o.sku} · {time(o.due, tz)}
                   </span>
-                  <b>{o.units} шт.</b>
+                  <b>
+                    {o.units - (balance.fulfilled?.[o.id] ?? 0)} из {o.units}{" "}
+                    шт. к выдаче
+                  </b>
                 </div>
               ))}
               {Object.values(cards).map((c) => (
@@ -1178,7 +1181,10 @@ export function PlanDay(p: PanelProps) {
                 <div className="line" key={r.id}>
                   {cards[r.sku]?.name ?? r.sku} · {r.units} шт. к{" "}
                   {time(r.due, tz)}
-                  {manager && (
+                  <small>
+                    № {r.id} · выдано {balance.fulfilled?.[r.id] ?? 0} шт.
+                  </small>
+                  {manager && !balance.fulfilled?.[r.id] && (
                     <button
                       type="button"
                       className="text danger"

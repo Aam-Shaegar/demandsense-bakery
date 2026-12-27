@@ -140,6 +140,16 @@
             "title": "Conflicts",
             "type": "array"
           },
+          "fulfilled": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Positive"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "title": "Fulfilled",
+            "type": "object"
+          },
           "lots": {
             "additionalProperties": {
               "$ref": "#/components/schemas/Lot"
@@ -1465,6 +1475,16 @@
             ],
             "title": "Kind",
             "type": "string"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "packs": {
             "$ref": "#/components/schemas/Positive"
@@ -3023,6 +3043,16 @@
               }
             ],
             "title": "Line Digest"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reference": {
             "anyOf": [

@@ -151,7 +151,7 @@ def take(stock: list[int], offers: list[tuple[int, int]], need: int) -> tuple[in
 
 def allocate_orders(run: Run, supply: list[Supply], initial: list[int]) -> tuple[int, int, int]:
     unfilled = sales = income = 0
-    for order in sorted(run.data.shift.reserves, key=lambda r: r.due):
+    for order in sorted(run.data.balance.pending(run.data.shift), key=lambda r: r.due):
         if not run.data.as_of <= order.due < run.query.until:
             continue
         offers = [

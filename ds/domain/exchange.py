@@ -27,6 +27,13 @@ class Line(Entity):
     reserved: Count = 0
     batch: Id | None = None
     reference: Id | None = None
+    order_id: Id | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def sale_against_order(self) -> Self:
+        if self.order_id and (self.kind != "sale" or self.reserved == 0):
+            raise ValueError("Номер заказа допустим для продажи по резерву")
+        return self
 
 
 class ReceiptFile(Entity):
