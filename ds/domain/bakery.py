@@ -196,6 +196,43 @@ class Plan(Entity):
         return self
 
 
+class Preparation(Entity):
+    load: Load
+    plan: Positive
+    thawing: Instant | None = None
+    proofing: Instant | None = None
+
+    def begin(self, step: Literal["thaw", "proof"], at: datetime) -> Self:
+        card = self.load.card
+        if at < card.valid_from or not card.approved:
+            raise RuleError("Нет действующей карты для подготовки")
+        if step == "thaw":
+            if self.thawing or self.proofing or not card.thaw:
+                raise RuleError("Проверьте этап разморозки")
+            return self.model_copy(update={"thawing": at})
+        if self.proofing or not card.proof:
+            raise RuleError("Проверьте этап расстойки")
+        if card.thaw and (not self.thawing or at < self.thawing + timedelta(minutes=card.thaw)):
+            raise RuleError("Разморозка не завершена")
+        return self.model_copy(update={"proofing": at})
+
+    def check_start(self, at: datetime) -> None:
+        card = self.load.card
+        for minutes, entered in ((card.thaw, self.thawing), (card.proof, self.proofing)):
+            if minutes and (not entered or at < entered + timedelta(minutes=minutes)):
+                raise RuleError("Не завершена подготовка по технологической карте")
+
+    @property
+    def expected(self) -> Load:
+        card = self.load.card
+        start = self.load.start
+        if self.proofing:
+            start = max(start, self.proofing + timedelta(minutes=card.proof))
+        elif self.thawing:
+            start = max(start, self.thawing + timedelta(minutes=card.thaw + card.proof))
+        return self.load.model_copy(update={"start": start})
+
+
 class Batch(Entity):
     plan: Positive | None = None
     load: Load

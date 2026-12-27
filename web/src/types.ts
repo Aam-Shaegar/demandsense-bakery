@@ -97,6 +97,12 @@ export type Plan = {
     };
   };
 };
+export type Preparation = {
+  plan: number;
+  load: Load;
+  thawing: string | null;
+  proofing: string | null;
+};
 export type Batch = {
   plan?: number | null;
   load: Load;
@@ -118,6 +124,7 @@ export type Balance = {
   lots: Record<string, Lot>;
   sales: Record<string, { batch: string; units: number; estimated: boolean }[]>;
   batches: Record<string, Batch>;
+  preparing?: Record<string, Preparation>;
   sold: number;
   revenue: number;
   produced: number;
@@ -192,7 +199,8 @@ export type Profile = {
 };
 export type BatchAction = {
   key: string;
-  kind: "start" | "yield" | "shelf" | "waste" | "transfer_out";
+  kind:
+    "thaw" | "proof" | "start" | "yield" | "shelf" | "waste" | "transfer_out";
   at: string;
   plan: number;
   batch: string;

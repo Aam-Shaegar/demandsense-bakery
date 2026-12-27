@@ -17,7 +17,7 @@ from ds.domain.bakery import (
     Positive,
     RuleError,
 )
-from ds.domain.events import Balance, Check, Event, Movement, Start, Yield, replay
+from ds.domain.events import Balance, Check, Event, Movement, Prepare, Start, Yield, replay
 from ds.domain.planning import Document, Inputs
 from ds.service.ports import Context, Transactions, UnitOfWork
 
@@ -62,7 +62,7 @@ class ImportEvents:
 
 class Action(Entity):
     key: Id
-    kind: Literal["start", "yield", "shelf", "waste", "transfer_out"]
+    kind: Literal["thaw", "proof", "start", "yield", "shelf", "waste", "transfer_out"]
     plan: Positive
     batch: Id
     at: Instant
@@ -72,7 +72,7 @@ class Action(Entity):
 
     @model_validator(mode="after")
     def valid_amounts(self) -> Self:
-        if self.kind == "start" and self.units:
+        if self.kind in ("thaw", "proof", "start") and self.units:
             raise ValueError("Количество для запуска берётся из задания")
         if self.kind != "yield" and self.reject:
             raise ValueError("Брак указывают при выходе партии")
@@ -123,18 +123,27 @@ def issued(tx: UnitOfWork, shift: str, plan: int, batch: str) -> Load:
 
 def tablet_detail(
     tx: UnitOfWork, data: Inputs, action: TabletAction, old: Event | None
-) -> Start | Movement | Yield | Check:
+) -> Prepare | Start | Movement | Yield | Check:
     if isinstance(action, DisplayAction):
         if not old and action.sku not in data.cards:
             raise Missing("Нет действующей карты")
         return Check.model_validate(action.model_dump(exclude={"key", "at"}))
-    if action.kind == "start":
+    if action.kind == "thaw" or action.kind == "proof" or action.kind == "start":
         load = issued(tx, data.shift.id, action.plan, action.batch)
         issue = not data.approved or load not in data.approved.loads
-        if old and isinstance(old.detail, Start):
+        if old and isinstance(old.detail, Prepare | Start):
             issue = old.detail.issue
-        if abs(action.at - load.start) > timedelta(minutes=5) and not action.reason:
+        scheduled = {
+            "thaw": load.prep,
+            "proof": load.start - timedelta(minutes=load.card.proof),
+            "start": load.start,
+        }
+        if abs(action.at - scheduled[action.kind]) > timedelta(minutes=5) and not action.reason:
             raise RuleError("Укажите причину изменения времени")
+        if action.kind in ("thaw", "proof"):
+            return Prepare(
+                kind=action.kind, load=load, plan=action.plan, issue=issue, reason=action.reason
+            )
         return Start(load=load, plan=action.plan, issue=issue, reason=action.reason)
     if action.kind == "yield":
         if action.reject and not action.reason:

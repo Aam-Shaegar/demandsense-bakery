@@ -58,6 +58,7 @@ class Desk:
                 for oven in masked["shift"]["ovens"]:
                     oven["start_cost"] = 0
                 loads = [b["load"] for b in masked["balance"]["batches"].values()]
+                loads.extend(b["load"] for b in masked["balance"]["preparing"].values())
                 if masked["approved"]:
                     loads.extend(masked["approved"]["loads"])
                     prediction = masked["approved"]["advice"].get("forecast")

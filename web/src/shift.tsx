@@ -24,6 +24,8 @@ const labels: Record<string, string> = {
   count: "Пересчёт",
   empty: "Пустая витрина",
   restock: "Пополнение",
+  thaw: "Начать разморозку",
+  proof: "Начать расстойку",
   start: "Запустить выпечку",
   yield: "Записать выход",
   shelf: "Выложить на витрину",
@@ -33,12 +35,27 @@ const labels: Record<string, string> = {
 };
 function step(load: Load, balance: Balance) {
   const batch = balance.batches[load.id];
-  if (!batch)
-    return {
-      kind: "start",
-      at: date(load.start),
-      units: load.trays * load.card.tray,
-    } as const;
+  if (!batch) {
+    const prep = balance.preparing?.[load.id];
+    const { thaw, proof } = load.card;
+    const units = load.trays * load.card.tray;
+    const start = date(load.start);
+    if (thaw && !prep?.thawing)
+      return {
+        kind: "thaw",
+        at: start - (thaw + proof) * 60000,
+        units,
+      } as const;
+    const thawed = prep?.thawing ? date(prep.thawing) + thaw * 60000 : 0;
+    if (proof && !prep?.proofing)
+      return {
+        kind: "proof",
+        at: Math.max(start - proof * 60000, thawed),
+        units,
+      } as const;
+    const ready = prep?.proofing ? date(prep.proofing) + proof * 60000 : thawed;
+    return { kind: "start", at: Math.max(start, ready), units } as const;
+  }
   if (!batch.yielded)
     return {
       kind: "yield",
@@ -74,6 +91,8 @@ export function Baker(p: PanelProps) {
   const expired = p.now >= date(shift.end);
   const active = !expired && !balance.closed && p.now >= date(shift.start);
   const issued = new Map(approved?.loads.map((load) => [load.id, load]));
+  for (const prep of Object.values(balance.preparing ?? {}))
+    issued.set(prep.load.id, prep.load);
   for (const batch of Object.values(balance.batches))
     issued.set(batch.load.id, batch.load);
   const all = [...issued.values()]
@@ -95,7 +114,19 @@ export function Baker(p: PanelProps) {
   );
   const action = current?.kind;
   const due = current?.at ?? p.now;
-  const tooEarly = action !== "start" && p.now < due;
+  const tooEarly =
+    (action !== "start" || !!balance.preparing?.[current?.load.id]) &&
+    p.now < due;
+  const timed = ["start", "thaw", "proof"].includes(dialog);
+  const planned = current
+    ? date(current.load.start) -
+      (dialog === "thaw"
+        ? current.load.card.thaw + current.load.card.proof
+        : dialog === "proof"
+          ? current.load.card.proof
+          : 0) *
+        60000
+    : 0;
   const disabled = !active || tooEarly || p.busy || action === "done";
   const oven = shift.ovens.find((o) => o.id === current?.load.oven);
   const open = (name: string) => {
@@ -118,7 +149,7 @@ export function Baker(p: PanelProps) {
   async function submit(f: FormData) {
     if (!current || !approved) return;
     const reason = field(f, "reason");
-    const amount = dialog === "start" ? 0 : num(f, "units");
+    const amount = timed ? 0 : num(f, "units");
     const reject = num(f, "reject");
     if (dialog === "yield" && amount + reject !== current.units) {
       setError("Сумма выхода и брака должна быть " + current.units);
@@ -137,7 +168,10 @@ export function Baker(p: PanelProps) {
       kind: dialog as BatchAction["kind"],
       at: iso(p.now),
       batch: current.load.id,
-      plan: balance.batches[current.load.id]?.plan ?? approved.revision,
+      plan:
+        balance.batches[current.load.id]?.plan ??
+        balance.preparing?.[current.load.id]?.plan ??
+        approved.revision,
       units: amount,
       reject,
       reason: reason || undefined,
@@ -222,6 +256,17 @@ export function Baker(p: PanelProps) {
                 <p>Брак · {balance.batches[current.load.id].reject} шт.</p>
               )}
               {card.sku.includes("croissant") && <BreadArt />}
+              {(card.thaw > 0 || card.proof > 0) && (
+                <p className="prepTime">
+                  {[
+                    card.thaw ? "Разморозка " + card.thaw + " мин" : "",
+                    card.proof ? "Расстойка " + card.proof + " мин" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  <span>Печь по плану в {time(current.load.start, tz)}</span>
+                </p>
+              )}
               <div className="timer">
                 <span>
                   <Timer size={20} />
@@ -430,51 +475,55 @@ export function Baker(p: PanelProps) {
           )}
         </section>
       )}
-      {["start", "yield", "shelf"].includes(dialog) && current && card && (
-        <Dialog title={labels[dialog]} close={close}>
-          <form
-            className="fields"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submit(new FormData(e.currentTarget));
-            }}
-          >
-            <h3>
-              {card.name} · {current.units} шт.
-            </h3>
-            <p>
-              {oven?.name} · {card.temperature} °C · {time(p.now, tz)}
-            </p>
-            {dialog !== "start" && (
-              <Field
-                name="units"
-                label={dialog === "yield" ? "Годные изделия" : "Выложить, шт."}
-                value={current.units}
-                min={dialog === "yield" ? 0 : 1}
-              />
-            )}
-            {dialog === "yield" && (
-              <Field name="reject" label="Брак" value={0} />
-            )}
-            {dialog === "start" && Math.abs(p.now - current.at) > 300000 ? (
-              <Reasons />
-            ) : (
-              <label>
-                Причина отклонения
-                <input
-                  name="reason"
-                  maxLength={120}
-                  placeholder="Если изменилось время или есть брак"
+      {["thaw", "proof", "start", "yield", "shelf"].includes(dialog) &&
+        current &&
+        card && (
+          <Dialog title={labels[dialog]} close={close}>
+            <form
+              className="fields"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submit(new FormData(e.currentTarget));
+              }}
+            >
+              <h3>
+                {card.name} · {current.units} шт.
+              </h3>
+              <p>
+                {oven?.name} · {card.temperature} °C · {time(p.now, tz)}
+              </p>
+              {!timed && (
+                <Field
+                  name="units"
+                  label={
+                    dialog === "yield" ? "Годные изделия" : "Выложить, шт."
+                  }
+                  value={current.units}
+                  min={dialog === "yield" ? 0 : 1}
                 />
-              </label>
-            )}
-            {failures}
-            <button className="primary" disabled={p.busy}>
-              Подтвердить
-            </button>
-          </form>
-        </Dialog>
-      )}
+              )}
+              {dialog === "yield" && (
+                <Field name="reject" label="Брак" value={0} />
+              )}
+              {timed && Math.abs(p.now - planned) > 300000 ? (
+                <Reasons />
+              ) : (
+                <label>
+                  Причина отклонения
+                  <input
+                    name="reason"
+                    maxLength={120}
+                    placeholder="Если изменилось время или есть брак"
+                  />
+                </label>
+              )}
+              {failures}
+              <button className="primary" disabled={p.busy}>
+                Подтвердить
+              </button>
+            </form>
+          </Dialog>
+        )}
       {dialog === "move" && (
         <Dialog title="Движение партии" close={close}>
           <form
@@ -712,6 +761,7 @@ export function Baker(p: PanelProps) {
                   key: uid(),
                   counted,
                   cash_reason: field(f, "cash_reason") || null,
+                  preparation_reason: field(f, "preparation_reason") || null,
                   reason: field(f, "reason") || null,
                 });
                 if (!r.closed) discrepancies = r.differences;
@@ -729,6 +779,24 @@ export function Baker(p: PanelProps) {
               пересчитанный остаток каждой партии. Закрытая смена не принимает
               новые факты.
             </p>
+            {Object.keys(balance.preparing ?? {}).length > 0 && (
+              <label>
+                Остались заготовки без выпуска. Укажите причину и действие по
+                каждой партии
+                {Object.values(balance.preparing ?? {}).map((prep) => (
+                  <small key={prep.load.id}>
+                    {prep.load.card.name} ·{" "}
+                    {prep.load.trays * prep.load.card.tray} шт.
+                  </small>
+                ))}
+                <input
+                  name="preparation_reason"
+                  required
+                  maxLength={120}
+                  pattern=".*\S.*"
+                />
+              </label>
+            )}
             {(data.cash_paused ||
               !data.complete_to ||
               date(data.complete_to) < Math.min(p.now, date(shift.end))) && (

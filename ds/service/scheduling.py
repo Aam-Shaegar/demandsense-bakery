@@ -78,9 +78,9 @@ def targets(run: Run, usable: set[str]) -> Iterator[dict[str, int]]:
 def reuse(data: Inputs, loads: Schedule) -> Schedule:
     if not data.approved:
         return loads
-    before = {signature(i): i for i in data.approved.loads if i.id not in data.balance.batches}
+    before = {signature(i): i for i in data.approved.loads if i.id not in data.balance.committed}
     return tuple(
-        before.get(signature(item), item) if item.id not in data.balance.batches else item
+        before.get(signature(item), item) if item.id not in data.balance.committed else item
         for item in loads
     )
 
@@ -120,7 +120,7 @@ def peaks(run: Run, usable: set[str]) -> dict[str, datetime]:
 
 def neighbors(data: Inputs, loads: Schedule, timing: dict[str, datetime]) -> Iterator[Schedule]:
     for j, item in enumerate(loads):
-        if item.id in data.balance.batches:
+        if item.id in data.balance.committed:
             continue
         peak = timing.get(item.card.sku)
         if peak and peak != item.start:
@@ -168,7 +168,7 @@ class Alternative:
                     "trays": load.trays,
                 }
                 for load in self.loads
-                if load.id not in data.balance.batches
+                if load.id not in data.balance.committed
             ],
         }
 
@@ -191,7 +191,7 @@ class Planner:
         self, run: Run, loads: Schedule, usable: set[str], matrix: dict | None = None
     ) -> Alternative | None:
         data = run.data
-        extra = [i for i in loads if i.id not in data.balance.batches]
+        extra = [i for i in loads if i.id not in data.balance.committed]
         if any(i.card.sku not in usable for i in extra):
             return None
         try:

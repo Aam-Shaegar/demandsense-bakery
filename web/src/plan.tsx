@@ -207,7 +207,9 @@ export function PlanDay(p: PanelProps) {
   const loads = [...(plan?.loads ?? [])].sort(
     (a, b) => date(a.start) - date(b.start),
   );
-  const pending = loads.filter((l) => !balance.batches[l.id]);
+  const fixed = (id: string) =>
+    Boolean(balance.batches[id] || balance.preparing?.[id]);
+  const pending = loads.filter((l) => !fixed(l.id));
   const [chosen, setChosen] = useState("");
   const [reviewed, setReviewed] = useState(0);
   const item = loads.find((l) => l.id === chosen) ?? pending[0] ?? loads[0];
@@ -553,7 +555,7 @@ export function PlanDay(p: PanelProps) {
                     {loads
                       .filter((l) => l.oven === oven.id)
                       .map((load) => {
-                        const locked = !!balance.batches[load.id];
+                        const locked = fixed(load.id);
                         const size = (load.card.bake / zoom) * 100;
                         return (
                           <button
@@ -639,7 +641,13 @@ export function PlanDay(p: PanelProps) {
                         tz,
                       )}
                     </td>
-                    <td>{balance.batches[l.id] ? "Начата" : "По плану"}</td>
+                    <td>
+                      {balance.batches[l.id]
+                        ? "Начата"
+                        : fixed(l.id)
+                          ? "Подготовка"
+                          : "По плану"}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -727,7 +735,7 @@ export function PlanDay(p: PanelProps) {
                 )}
               </span>
             </div>
-            {canEdit && !balance.batches[item.id] && (
+            {canEdit && !fixed(item.id) && (
               <button onClick={() => open(item)}>
                 Изменить партию <ArrowRight />
               </button>
@@ -913,7 +921,7 @@ export function PlanDay(p: PanelProps) {
             </div>
           )}
           {loads
-            .filter((l) => !balance.batches[l.id])
+            .filter((l) => !fixed(l.id))
             .map((l) => (
               <div className="line" key={l.id}>
                 <span>

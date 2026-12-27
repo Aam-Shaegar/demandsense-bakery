@@ -33,7 +33,12 @@ def inventory(data: Inputs, loads: tuple[Load, ...]) -> list[Supply]:
     for load in loads:
         started = data.balance.batches.get(load.id)
         if not started or started.yielded is None:
-            current = load.model_copy(update={"start": started.started}) if started else load
+            prep = data.balance.preparing.get(load.id)
+            current = (
+                load.model_copy(update={"start": started.started})
+                if started
+                else (prep.expected if prep else load)
+            )
             if current.expires > data.as_of:
                 supply.append(
                     Supply(load.id, current.card, current.ready, current.expires, current.units)
@@ -58,7 +63,7 @@ def signature(load: Load) -> tuple:
 
 
 def costs(data: Inputs, loads: tuple[Load, ...]) -> Costs:
-    extra = [item for item in loads if item.id not in data.balance.batches]
+    extra = [item for item in loads if item.id not in data.balance.committed]
     ovens = {o.id: o for o in data.shift.ovens}
     production = sum(item.units * item.card.cost for item in extra)
     startup = sum(ovens[item.oven].start_cost for item in extra)
@@ -69,7 +74,7 @@ def costs(data: Inputs, loads: tuple[Load, ...]) -> Costs:
     changed = 0
     if data.approved:
         before = {
-            signature(load) for load in data.approved.loads if load.id not in data.balance.batches
+            signature(load) for load in data.approved.loads if load.id not in data.balance.committed
         }
         following = {signature(load) for load in extra}
         changed = max(len(before - following), len(following - before))

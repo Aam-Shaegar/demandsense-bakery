@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 
-test("Открытие, выпуск, витрина и списание без связи до конца смены", async ({
+test("Подготовка, выпуск, витрина и списание без связи до конца смены", async ({
   page,
   context,
 }) => {
@@ -54,11 +54,26 @@ test("Открытие, выпуск, витрина и списание без 
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByText("Офлайн", { exact: true })).toBeVisible();
-  await button("Запустить выпечку").click();
+  await button("Начать разморозку").click();
   await confirm();
   await pending(1);
+  await page.reload();
+  await expect(button("Начать расстойку")).toBeDisabled();
+  await time("08:10");
+  await button("Начать расстойку").click();
+  await confirm();
+  await pending(2);
+  await expect(button("Запустить выпечку")).toBeDisabled();
+  const copy = await page.locator(".prepTime").boundingBox();
+  const art = await page.locator(".bake .breadArt").boundingBox();
+  expect(copy.x + copy.width).toBeLessThanOrEqual(art.x);
+  await page.screenshot({ path: folder + "/proofing.png", fullPage: true });
+  await time("08:25");
+  await button("Запустить выпечку").click();
+  await confirm();
+  await pending(3);
   await expect(button("Записать выход")).toBeDisabled();
-  await time("08:20");
+  await time("08:45");
   await button("Записать выход").click();
   await page.getByLabel("Годные изделия").fill("11");
   await confirm();
@@ -68,35 +83,35 @@ test("Открытие, выпуск, витрина и списание без 
   await page.getByLabel("Брак", { exact: true }).fill("1");
   await page.getByLabel("Причина отклонения").fill("Повреждение");
   await confirm();
-  await pending(2);
+  await pending(4);
   await page.reload();
-  await pending(2);
+  await pending(4);
   await expect(button("Выложить на витрину · 11 шт.")).toBeDisabled();
-  await time("08:30");
+  await time("08:55");
   await button("Выложить на витрину · 11 шт.").click();
   await confirm();
-  await pending(3);
+  await pending(5);
   const observe = async (kind, amount) => {
     await button("Пересчёт и наличие").click();
     await page.getByLabel("Событие").selectOption(kind);
     await page.getByLabel("На витрине, шт.").fill(amount);
     await button("Записать факт").click();
   };
-  await time("08:31");
-  await expect(page.locator(".clock")).toHaveText("08:31");
+  await time("08:56");
+  await expect(page.locator(".clock")).toHaveText("08:56");
   await observe("restock", "11");
-  await pending(4);
-  await time("11:20");
-  await expect(page.locator(".clock")).toHaveText("11:20");
+  await pending(6);
+  await time("12:00");
+  await expect(page.locator(".clock")).toHaveText("12:00");
   await button("Движение").click();
   await page.getByLabel("Причина изменения").fill("Истёк срок");
   await button("Зарегистрировать").click();
-  await pending(5);
+  await pending(7);
   await time("18:29");
   await page.reload();
-  await pending(5);
+  await pending(7);
   await observe("empty", "0");
-  await pending(6);
+  await pending(8);
   await expect(page.getByText("Выложено · 11 шт.")).toBeVisible();
   await page.screenshot({
     path: folder + "/offline-shift.png",
@@ -111,7 +126,7 @@ test("Открытие, выпуск, витрина и списание без 
   ).toBeVisible();
   const locked = await packet();
   expect(Object.keys(locked).sort()).toEqual(["owner", "pending"]);
-  expect(locked.pending).toHaveLength(6);
+  expect(locked.pending).toHaveLength(8);
   await writeFile(process.env.DS_OFFLINE, "end");
   const verify = page.waitForResponse(
     (r) => r.url().endsWith("/me") && r.status() === 401,
@@ -122,7 +137,7 @@ test("Открытие, выпуск, витрина и списание без 
   await expect(
     page.getByText(/Очередь принадлежит другому сотруднику/),
   ).toBeVisible();
-  expect((await packet()).pending).toHaveLength(6);
+  expect((await packet()).pending).toHaveLength(8);
   const delivery = page.waitForResponse((r) => r.url().endsWith("/actions"));
   await login("oven-shift");
   const receipt = await delivery;

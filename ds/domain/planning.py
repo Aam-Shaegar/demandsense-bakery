@@ -96,9 +96,10 @@ class Inputs(Entity):
 
     @property
     def fixed(self) -> tuple[Load, ...]:
-        return tuple(
+        baking = tuple(
             v.load.model_copy(update={"start": v.started}) for v in self.balance.batches.values()
         )
+        return baking + tuple(v.expected for v in self.balance.preparing.values())
 
 
 class Run(Entity):

@@ -91,6 +91,7 @@ function offlineCopy(work: Work): Work {
   const loads = [
     ...(data.approved?.loads ?? []),
     ...Object.values(data.balance.batches).map((batch) => batch.load),
+    ...Object.values(data.balance.preparing ?? {}).map((prep) => prep.load),
   ];
   for (const load of loads)
     Object.assign(load.card, {
@@ -133,17 +134,55 @@ function apply(w: Work, item: Action) {
     return;
   }
   const existing = balance.batches[item.batch];
+  const preparing = (balance.preparing ??= {});
+  const prep = preparing[item.batch];
   const load =
-    existing?.load ?? approved?.loads.find((x) => x.id === item.batch);
-  if (!load || !approved || item.plan !== (existing?.plan ?? approved.revision))
+    existing?.load ??
+    prep?.load ??
+    approved?.loads.find((x) => x.id === item.batch);
+  if (
+    !load ||
+    !approved ||
+    item.plan !== (existing?.plan ?? prep?.plan ?? approved.revision)
+  )
     throw new Error("Обновите утверждённые задания");
-  if (item.kind === "start") {
+  if (item.kind === "thaw" || item.kind === "proof" || item.kind === "start") {
     if (existing) throw new Error("Партия уже начата");
-    if (
-      Math.abs(date(item.at) - date(load.start)) > 300000 &&
-      !item.reason?.trim()
-    )
+    const { thaw, proof } = load.card;
+    const at = date(item.at);
+    const scheduled =
+      date(load.start) -
+      (item.kind === "thaw"
+        ? thaw + proof
+        : item.kind === "proof"
+          ? proof
+          : 0) *
+        60000;
+    if (Math.abs(at - scheduled) > 300000 && !item.reason?.trim())
       throw new Error("Укажите причину изменения времени");
+    if (at < date(load.card.valid_from))
+      throw new Error("Карта ещё не действует");
+    const current = prep ?? {
+      load,
+      plan: item.plan,
+      thawing: null,
+      proofing: null,
+    };
+    if (item.kind === "thaw") {
+      if (!thaw || prep) throw new Error("Проверьте этап разморозки");
+      preparing[item.batch] = { ...current, thawing: item.at };
+      return;
+    }
+    if (thaw && (!prep?.thawing || at < date(prep.thawing) + thaw * 60000))
+      throw new Error("Разморозка не завершена");
+    if (item.kind === "proof") {
+      if (!proof || prep?.proofing) throw new Error("Проверьте этап расстойки");
+      preparing[item.batch] = { ...current, proofing: item.at };
+      return;
+    }
+    if (proof && (!prep?.proofing || at < date(prep.proofing) + proof * 60000))
+      throw new Error("Расстойка не завершена");
+    delete preparing[item.batch];
     balance.batches[item.batch] = {
       load,
       plan: item.plan,

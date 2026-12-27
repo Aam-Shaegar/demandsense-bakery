@@ -30,6 +30,14 @@ class PlanValidator:
             if current not in (batch.load, actual):
                 raise RuleError("Начатую партию нельзя переместить")
             loads[current.id] = actual
+        for prep in data.balance.preparing.values():
+            if loads.get(prep.load.id) not in (prep.load, prep.expected):
+                raise RuleError("Нельзя менять задание в процессе подготовки")
+            loads[prep.load.id] = prep.expected
+            if prep.expected.ready >= shift.end or prep.expected.start < data.as_of - timedelta(
+                minutes=5
+            ):
+                raise RuleError("Проверьте фактическое время подготовки партии")
         ovens = {o.id: o for o in shift.ovens}
         by_oven: dict[str, list[Load]] = defaultdict(list)
         counts: Counter[str] = Counter()
@@ -44,7 +52,7 @@ class PlanValidator:
             started = data.balance.batches.get(item.id)
             if not oven or (not oven.available and not started):
                 raise RuleError(f"Недоступна печь {item.oven}")
-            if not started:
+            if not started and item.id not in data.balance.preparing:
                 if (
                     item.card != data.cards.get(sku)
                     or not item.card.approved

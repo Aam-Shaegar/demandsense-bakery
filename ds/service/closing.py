@@ -11,6 +11,7 @@ class CloseRequest(Entity):
     counted: dict[Id, Count]
     reason: Label | None = None
     cash_reason: Label | None = None
+    preparation_reason: Label | None = None
 
 
 class CloseShift:
@@ -39,6 +40,10 @@ class CloseShift:
                 raise Conflict("Остались неразобранные расхождения")
             if any(not b.yielded for b in balance.batches.values()):
                 raise Conflict("Не указан выход начатой партии")
+            if balance.preparing:
+                ctx.require("lead")
+                if not request.preparation_reason or not request.preparation_reason.strip():
+                    raise Conflict("Укажите причину незавершённой подготовки и судьбу заготовок")
             if set(request.counted) != set(balance.lots):
                 raise RuleError("Нужен пересчёт каждой партии")
             if (
@@ -89,6 +94,15 @@ class CloseShift:
             )
             project(tx, ctx, shift)
             tx.enqueue("feedback", shift, {"shift": shift})
+            if balance.preparing:
+                tx.audit(
+                    "unfinished_preparation",
+                    shift,
+                    {
+                        "reason": request.preparation_reason,
+                        "units": {k: p.load.units for k, p in balance.preparing.items()},
+                    },
+                )
             tx.audit("close", shift, {"differences": diff, "reason": request.reason})
             tx.commit()
             return {"closed": True, "differences": diff}

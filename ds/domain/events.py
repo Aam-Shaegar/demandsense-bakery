@@ -13,6 +13,7 @@ from ds.domain.bakery import (
     Load,
     Money,
     Positive,
+    Preparation,
     RuleError,
 )
 from ds.domain.stock import Allocation, Lot, StockLedger
@@ -23,12 +24,19 @@ class Opening(Entity):
     lot: Lot
 
 
-class Start(Entity):
-    kind: Literal["start"] = "start"
+class Task(Entity):
     load: Load
     plan: Positive
     issue: bool = False
     reason: Label | None = None
+
+
+class Prepare(Task):
+    kind: Literal["thaw", "proof"]
+
+
+class Start(Task):
+    kind: Literal["start"] = "start"
 
 
 class Yield(Entity):
@@ -93,7 +101,8 @@ class Note(Entity):
 
 
 type Detail = Annotated[
-    Opening | Start | Yield | Movement | Sale | Check | Recount | Note, Field(discriminator="kind")
+    Opening | Prepare | Start | Yield | Movement | Sale | Check | Recount | Note,
+    Field(discriminator="kind"),
 ]
 
 
@@ -117,6 +126,7 @@ class Event(Entity):
 class Balance(Entity):
     lots: dict[str, Lot]
     batches: dict[str, Batch]
+    preparing: dict[str, Preparation] = Field(default_factory=dict)
     sales: dict[str, list[Allocation]]
     revenue: int
     sold: int
@@ -125,6 +135,10 @@ class Balance(Entity):
     conflicts: tuple[str, ...]
     closed: bool
 
+    @property
+    def committed(self) -> set[str]:
+        return self.batches.keys() | self.preparing.keys()
+
     def on_shelf(self, sku: str, at: datetime) -> int:
         return sum(lot.shelf for lot in self.lots.values() if lot.sku == sku and lot.expires > at)
 
@@ -132,6 +146,7 @@ class Balance(Entity):
 def replay(events: list[Event]) -> Balance:
     ledger = StockLedger()
     batches: dict[str, Batch] = {}
+    preparing: dict[str, Preparation] = {}
     sales: dict[str, list[Allocation]] = {}
     paid: dict[str, tuple[str, int, int]] = {}
     issues: dict[str, str] = {}
@@ -139,6 +154,8 @@ def replay(events: list[Event]) -> Balance:
     closed = False
     order = {
         "opening": 0,
+        "thaw": 0,
+        "proof": 0,
         "start": 1,
         "yield": 2,
         "shelf": 3,
@@ -156,14 +173,23 @@ def replay(events: list[Event]) -> Balance:
         item = event.detail
         if isinstance(item, Opening):
             ledger.receive(item.lot)
-        elif isinstance(item, Start):
-            if item.load.id in batches:
+        elif isinstance(item, Prepare | Start):
+            key = item.load.id
+            if key in batches:
                 raise RuleError("Партия уже начата")
-            batches[item.load.id] = Batch.start(item.load, event.at, event.actor).model_copy(
-                update={"plan": item.plan}
-            )
-            if item.issue:
-                issues[event.key] = item.load.id
+            if item.issue and key not in preparing:
+                issues[event.key] = key
+            progress = preparing.get(key) or Preparation(load=item.load, plan=item.plan)
+            if progress.load != item.load or progress.plan != item.plan:
+                raise RuleError("Подготовка относится к другому заданию")
+            if isinstance(item, Prepare):
+                preparing[key] = progress.begin(item.kind, event.at)
+            else:
+                progress.check_start(event.at)
+                preparing.pop(key, None)
+                batches[key] = Batch.start(item.load, event.at, event.actor).model_copy(
+                    update={"plan": item.plan}
+                )
         elif isinstance(item, Yield | Movement):
             if isinstance(item, Movement) and item.kind in {"waste", "transfer_out"}:
                 ledger.remove(item.batch, item.units)
@@ -214,6 +240,7 @@ def replay(events: list[Event]) -> Balance:
     return Balance(
         lots=ledger.lots,
         batches=batches,
+        preparing=preparing,
         sales=sales,
         revenue=revenue,
         sold=sold,

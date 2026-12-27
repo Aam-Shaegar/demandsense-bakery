@@ -5,7 +5,7 @@ from typing import Literal, Self
 from pydantic import Field, model_validator
 
 from ds.domain.bakery import Card, Count, Entity, Id, Instant, RuleError, Shift, Store
-from ds.domain.events import Balance, Event, Movement, Recount, Start, Yield
+from ds.domain.events import Balance, Event, Movement, Prepare, Recount, Start, Yield
 from ds.domain.observations import ObservationBuilder, Sample, Signal, half_hour
 from ds.domain.planning import ForecastQuery
 
@@ -54,8 +54,10 @@ def observations(
                         actual += fact.good
                     if fact.reason:
                         issues.append(fact.kind)
-                elif isinstance(fact, Start) and fact.load.card.sku == sku and fact.reason:
-                    issues.append("start")
+                elif (
+                    isinstance(fact, Prepare | Start) and fact.load.card.sku == sku and fact.reason
+                ):
+                    issues.append(fact.kind)
             result.append(
                 Sample(
                     **section.model_dump(),

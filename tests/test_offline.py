@@ -56,8 +56,8 @@ def test_packet_limits_and_plan_binding(pg):
 def test_full_shift(database, objects, tmp_path):
     state = inputs()
     start = state.shift.start
-    card = CARD.model_copy(update={"valid_from": start})
-    task = LOAD.model_copy(update={"card": card, "start": start})
+    card = CARD.model_copy(update={"valid_from": start, "thaw": 10, "proof": 15})
+    task = LOAD.model_copy(update={"card": card, "start": start + timedelta(minutes=25)})
     marker = tmp_path / "reconnected"
     later = start + timedelta(hours=12, minutes=1)
 
@@ -88,9 +88,11 @@ def test_full_shift(database, objects, tmp_path):
             )
         view = bundle.desk.shift(context(at=later), "day")
         events = [e for e in view["events"] if e.source == "tablet"]
-        assert len(events) == 6 and {e.actor for e in events} == {"baker"}
+        assert len(events) == 8 and {e.actor for e in events} == {"baker"}
         assert all(e.received == later and start <= e.at < state.shift.end for e in events)
         assert [e.detail.kind for e in events] == [
+            "thaw",
+            "proof",
             "start",
             "yield",
             "shelf",
