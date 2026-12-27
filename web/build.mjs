@@ -3,6 +3,7 @@ import { Resvg } from "@resvg/resvg-js";
 import { readFile, writeFile, cp, mkdir, rename, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 const out = "build";
+await rm(out, { recursive: true, force: true });
 await mkdir(out, { recursive: true });
 const bundle = await build({
   entryPoints: { desk: "src/index.tsx" },
@@ -26,18 +27,19 @@ for (const width of [192, 512]) {
   await writeFile(out + "/icon-" + width + ".png", raster.asPng());
 }
 let licenses = "";
-for (const name of [
-  "react",
-  "react-dom",
-  "scheduler",
-  "lucide-react",
-  "@fontsource-variable/golos-text",
-]) {
-  licenses +=
-    name +
-    "\n" +
-    (await readFile("node_modules/" + name + "/LICENSE", "utf8")) +
-    "\n";
+const packages = new Set();
+for (const input of Object.keys(bundle.metafile.inputs)) {
+  if (!input.startsWith("node_modules/")) continue;
+  const name = input.split("/");
+  packages.add(name.slice(0, name[1].startsWith("@") ? 3 : 2).join("/"));
+}
+for (const folder of Array.from(packages).sort()) {
+  const { name, version } = JSON.parse(
+    await readFile(folder + "/package.json", "utf8"),
+  );
+  const license = await readFile(folder + "/LICENSE", "utf8");
+  if (!license.trim()) throw new Error("Нет уведомления " + name);
+  licenses += name + " " + version + "\n" + license + "\n";
 }
 await writeFile(out + "/notices.txt", licenses);
 const assets = Object.keys(bundle.metafile.outputs).map((file) =>

@@ -46,6 +46,11 @@ def test_document_links_and_targets():
             assert str(resolved.relative_to(Path.cwd())) in tracked, (path, link)
             if target.fragment:
                 anchor = unquote(target.fragment)
+                if line := re.fullmatch(r"L([1-9][0-9]*)", anchor):
+                    labels = re.findall(r"\[([^\]]+)\]\(" + re.escape(link) + r"\)", doc)
+                    value = resolved.read_text().splitlines()[int(line[1]) - 1]
+                    assert labels and all(name in value for name in labels), (path, link, value)
+                    continue
                 titles = re.findall(r"^#+ (.+)$", resolved.read_text(), re.M)
                 assert anchor in {
                     re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") for title in titles
@@ -207,3 +212,16 @@ def test_actual_http_payloads(pg, objects):
                 assert verify("get", "/api/v1/" + name) == (200 if allowed else 403)
             assert verify("post", "/api/v1/shifts/{id}/actions", [{"kind": "bad"}]) == 422
             assert user.delete("/api/v1/sessions/current").status_code == 204
+
+
+def test_public_interface_retains_notices():
+    if not Path("web/dist/notices.txt").is_file():
+        pytest.skip("Соберите клиент командой make web-build")
+    packages = json.loads(Path("web/package-lock.json").read_text())["packages"]
+    notices = Path("web/dist/notices.txt").read_text()
+    for name in {*packages[""]["dependencies"], "scheduler"}:
+        folder = "node_modules/" + name
+        assert name + " " + packages[folder]["version"] in notices
+        assert (Path("web") / folder / "LICENSE").read_text() in notices
+    assert "/notices.txt" in Path("web/dist/sw.js").read_text()
+    assert not list(Path("web/dist").rglob("*.map"))

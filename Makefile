@@ -84,3 +84,9 @@ training-image:
 .PHONY: hosted-check
 hosted-check: images
 	python -m tools.hosted_test --tag $(RELEASE)
+
+.PHONY: inventory
+inventory:
+	mkdir -p artifacts/sbom
+	uv export --locked --format cyclonedx1.5 --all-extras --output-file artifacts/sbom/python.cdx.json --quiet --offline > /dev/null
+	npm --prefix web sbom --offline --package-lock-only --sbom-type application --sbom-format cyclonedx > artifacts/sbom/web.cdx.json
