@@ -6,7 +6,27 @@ from contextlib import contextmanager
 from secrets import token_hex
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
+
+
+def wait_storage(env):
+    store = boto3.client(
+        "s3",
+        endpoint_url=env["DS_S3_ENDPOINT"],
+        region_name="us-east-1",
+        aws_access_key_id=env["AWS_ACCESS_KEY_ID"],
+        aws_secret_access_key=env["AWS_SECRET_ACCESS_KEY"],
+        config=Config(connect_timeout=1, read_timeout=2, retries={"max_attempts": 0}),
+    )
+    for attempt in range(40):
+        try:
+            store.head_bucket(Bucket=env["S3_BUCKET"])
+            return
+        except (BotoCoreError, ClientError) as error:
+            if attempt == 39:
+                raise RuntimeError("Не готово хранилище тестов") from error
+            time.sleep(0.5)
 
 
 @contextmanager
@@ -47,23 +67,9 @@ def temporary_store():
         address = subprocess.check_output(["docker", "port", name, "8333/tcp"], text=True).strip()
         if not address.startswith("127.0.0.1:"):
             raise RuntimeError("Требуется локальный закрытый бакет")
-        endpoint = "http://" + address
-        store = boto3.client(
-            "s3",
-            endpoint_url=endpoint,
-            region_name="us-east-1",
-            aws_access_key_id=env["AWS_ACCESS_KEY_ID"],
-            aws_secret_access_key=env["AWS_SECRET_ACCESS_KEY"],
-        )
-        for _ in range(25):
-            try:
-                store.head_bucket(Bucket=name)
-                break
-            except BotoCoreError, ClientError:
-                time.sleep(0.5)
-        else:
-            raise RuntimeError("Не готово хранилище тестов")
-        yield env | {"DS_S3_ENDPOINT": endpoint}
+        env["DS_S3_ENDPOINT"] = "http://" + address
+        wait_storage(env)
+        yield env
     finally:
         subprocess.run(["docker", "stop", "-t", "5", name], check=True)
 

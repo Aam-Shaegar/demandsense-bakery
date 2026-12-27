@@ -28,7 +28,7 @@ jobs:
           echo "DS_S3_ENDPOINT=http://127.0.0.1:18734" >> "$GITHUB_ENV"
       - run: |
           docker run -d --name ds-object-test -p 127.0.0.1:18734:8333 -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e S3_BUCKET chrislusf/seaweedfs:4.48@sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d mini -dir=/data
-          curl --retry 20 --retry-delay 1 --retry-connrefused --silent -o /dev/null "$DS_S3_ENDPOINT"
+          .venv/bin/python -c "import os; from tools.local_test import wait_storage; wait_storage(os.environ)"
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
           node-version: 26.3.1

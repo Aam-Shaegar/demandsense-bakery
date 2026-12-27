@@ -105,3 +105,28 @@ def test_archive_rejects_duplicate_and_link(tmp_path):
         archive.writestr(link, "target")
     with pytest.raises(ValueError):
         scan(str(path))
+
+
+def test_storage_readiness_requires_a_signed_bucket_response(monkeypatch):
+    from unittest.mock import Mock
+
+    from botocore.exceptions import ConnectionClosedError
+
+    from tools import local_test
+
+    client = Mock()
+    reset = ConnectionClosedError(endpoint_url="http://127.0.0.1")
+    env = dict.fromkeys(
+        ("DS_S3_ENDPOINT", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "S3_BUCKET"), "test"
+    )
+    monkeypatch.setattr(local_test.boto3, "client", lambda *a, **k: client)
+    monkeypatch.setattr(local_test.time, "sleep", lambda delay: None)
+    client.head_bucket.side_effect = [reset, {}]
+    local_test.wait_storage(env)
+    client.head_bucket.assert_called_with(Bucket="test")
+    assert client.head_bucket.call_count == 2
+    client.head_bucket.reset_mock()
+    client.head_bucket.side_effect = reset
+    with pytest.raises(RuntimeError, match="хранилище"):
+        local_test.wait_storage(env)
+    assert client.head_bucket.call_count == 40
