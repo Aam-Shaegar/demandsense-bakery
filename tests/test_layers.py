@@ -54,3 +54,47 @@ def test_dependency_direction():
                     continue
                 for module in modules:
                     assert module.removeprefix("ds.").split(".")[0] not in blocked, (path, module)
+
+
+def test_container_imports_and_independent_builds():
+    layers = {}
+    for line in Path("Dockerfile").read_text().splitlines():
+        if line.startswith("FROM "):
+            _, parent, _, name = line.split()
+            included = set(layers.get(parent, ()))
+            layers[name] = included
+        elif line.startswith("COPY ds/"):
+            for part in line.split()[1:-1]:
+                path = Path(part)
+                assert path.exists()
+                for file in path.rglob("*.py") if path.is_dir() else [path]:
+                    included.add(".".join(file.with_suffix("").parts))
+    targets = {
+        "api": ["ds.bootstrap", "ds.worker"],
+        "forecast": ["ds.inference"],
+        "training": ["ds.ml.train", "ds.trainer"],
+        "admin": ["ds.admin"],
+        "lab": ["ds.lab"],
+    }
+    for image, modules in targets.items():
+        seen = set()
+        while modules:
+            module = modules.pop()
+            if module in seen:
+                continue
+            assert module in layers[image], f"{image} missing {module}"
+            seen.add(module)
+            source = Path(*module.split(".")).with_suffix(".py").read_text()
+            for item in ast.walk(ast.parse(source)):
+                if (
+                    isinstance(item, ast.ImportFrom)
+                    and item.module
+                    and item.module.startswith("ds.")
+                ):
+                    modules.append(item.module)
+                if isinstance(item, ast.Import):
+                    modules.extend(n.name for n in item.names if n.name.startswith("ds."))
+    assert not any(m.startswith("ds.ml.") or m in {"ds.demo", "ds.lab"} for m in layers["api"])
+    assert "ds.ml.train" not in layers["forecast"]
+    assert "ds.adapters.production" not in layers["training"]
+    assert "ds.adapters.production" not in layers["forecast"]

@@ -38,6 +38,7 @@ from ds.service.releases import Rollout
 from ds.service.scheduling import Planner
 from ds.service.snapshots import SnapshotBuilder
 from ds.transport.api import Services, create_api
+from ds.transport.common import error_body
 
 
 def verify_otp(secret: str, code: str, at: datetime) -> bool:
@@ -116,5 +117,5 @@ def api():
             client.close()
 
     app = create_api(bundle, lifespan)
-    handle_failures(app)
+    handle_failures(app, error_body)
     return app

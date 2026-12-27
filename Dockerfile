@@ -21,6 +21,7 @@ COPY ds/service/ports.py ds/service/
 COPY ds/adapters/objects.py ds/adapters/http.py ds/adapters/
 COPY ds/resources.py ds/trainer.py ds/
 USER 10001:10001
+RUN --network=none python -c "import ds.ml.train, ds.trainer"
 ENTRYPOINT ["python","-m","ds.ml.train"]
 FROM python AS forecast
 COPY --from=forecast-deps /app/.venv .venv
@@ -28,10 +29,11 @@ COPY ds/domain ds/domain
 COPY ds/ml/features.py ds/ml/negative_binomial.py ds/ml/runtime.py ds/ml/
 COPY ds/adapters/objects.py ds/adapters/http.py ds/adapters/
 COPY ds/repository ds/repository
-COPY ds/service/access.py ds/service/forecast.py ds/service/releases.py ds/service/ports.py ds/service/snapshots.py ds/service/
+COPY ds/service/access.py ds/service/forecast.py ds/service/routing.py ds/service/ports.py ds/service/snapshots.py ds/service/
 COPY ds/transport/common.py ds/transport/forecast.py ds/transport/
 COPY ds/resources.py ds/inference.py ds/
 USER 10001:10001
+RUN --network=none python -c "import ds.inference"
 EXPOSE 8100
 CMD ["uvicorn","ds.inference:api","--factory","--host","0.0.0.0","--port","8100","--no-access-log","--no-proxy-headers"]
 FROM dependencies AS app-deps
@@ -45,16 +47,19 @@ COPY ds/transport ds/transport
 COPY ds/adapters ds/adapters
 COPY ds/bootstrap.py ds/resources.py ds/worker.py ds/
 USER 10001:10001
+RUN --network=none python -c "import ds.bootstrap, ds.worker"
 EXPOSE 8000
 CMD ["uvicorn","ds.bootstrap:api","--factory","--host","0.0.0.0","--port","8000","--no-access-log","--no-proxy-headers"]
 FROM api AS admin
 COPY migrations migrations
 COPY ds/admin.py ds/
+RUN --network=none python -c "import ds.admin"
 ENTRYPOINT ["python","-m","ds.admin"]
 FROM api AS lab
 COPY migrations migrations
 COPY ds/demo.py ds/demo_users.py ds/lab.py ds/
 COPY ds/ml/synthetic.py ds/ml/
+RUN --network=none python -c "import ds.lab"
 ENTRYPOINT ["python","-m","ds.lab"]
 FROM node:26.3.1-slim AS web-deps
 WORKDIR /app/web

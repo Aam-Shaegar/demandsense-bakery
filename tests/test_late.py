@@ -19,7 +19,7 @@ from ds.ml.train import fixture
 from ds.repository.postgres import Postgres
 from ds.service.exchange import AccountingWorker
 from ds.service.forecast import read_frame
-from ds.service.releases import Routed
+from ds.service.routing import Routed
 from ds.trainer import register
 from ds.transport.api import create_api
 from tests.conftest import seed

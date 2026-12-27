@@ -20,7 +20,8 @@ from ds.repository.postgres import Postgres
 from ds.service.access import Access
 from ds.service.forecast import ForecastService, PredictionFailed, read_frame
 from ds.service.ports import Context
-from ds.service.releases import Rollout, Routed
+from ds.service.releases import Rollout
+from ds.service.routing import Routed
 from ds.service.snapshots import SnapshotBuilder
 from ds.trainer import Job, collect, register
 from ds.transport.api import create_api

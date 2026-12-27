@@ -53,9 +53,7 @@ def ready_storage(db: Postgres, objects: S3) -> bool:
         return False
 
 
-def handle_failures(app) -> None:
-    from ds.transport.common import error_body
-
+def handle_failures(app, error_body) -> None:
     for problem in (BotoCoreError, ClientError, Error, PoolTimeout):
         app.add_exception_handler(
             problem,

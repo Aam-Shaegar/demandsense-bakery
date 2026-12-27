@@ -23,7 +23,8 @@ from ds.resources import (
 from ds.service.access import Access
 from ds.service.forecast import Engine, ForecastService, PredictionFailed
 from ds.service.ports import ObjectStore
-from ds.service.releases import Routed
+from ds.service.routing import Routed
+from ds.transport.common import error_body
 from ds.transport.forecast import create_forecast_api
 
 
@@ -73,5 +74,5 @@ def api():
     app = create_forecast_api(
         ForecastService(db, objects, models), access, lambda: ready_storage(db, objects), lifespan
     )
-    handle_failures(app)
+    handle_failures(app, error_body)
     return app
