@@ -210,6 +210,16 @@ class PgUnit:
         ]
 
     def add_shift(self, shift: Shift) -> None:
+        self.db.execute("SELECT pg_advisory_xact_lock(hashtext(%s),hashtext(%s))", self.scope)
+        if self.db.execute(
+            """
+            SELECT 1 FROM shifts WHERE network=%s AND store=%s
+            AND (body->>'start')::timestamptz<%s
+            AND least((body->>'end')::timestamptz,closed_at)>%s LIMIT 1
+            """,
+            (*self.scope, shift.end, shift.start),
+        ).fetchone():
+            raise Conflict("Смены одной точки не могут пересекаться")
         if not self.db.execute(
             "INSERT INTO shifts(network,store,id,body) VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id",
             (*self.scope, shift.id, Jsonb(shift.model_dump(mode="json"))),
