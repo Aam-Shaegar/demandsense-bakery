@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import date, timedelta
 
 import pytest
@@ -7,10 +8,12 @@ from ds.demo import pilot_example
 from ds.domain.bakery import Conflict, Denied, RuleError
 from ds.domain.billing import Charge, Terms, statement
 from ds.domain.pilot import analyze, decide, freeze
+from ds.repository.postgres import Postgres
 from ds.service.closing import CloseRequest, CloseShift
 from ds.service.portfolio import Portfolio
+from tests.conftest import seed
 from tests.factory import context, inputs
-from tests.test_bakery import NOW
+from tests.test_bakery import CARD, NOW
 
 
 def test_ds10():
@@ -84,7 +87,18 @@ def historical(pg, delta):
     ]
 
 
-def test_subscription_and_reversals(pg):
+@pytest.fixture(params=[0, 20], ids=["published-after-archive", "published-before-archive"])
+def archive(request, database):
+    effective = NOW - timedelta(days=20)
+    card = CARD.model_copy(update={"valid_from": effective})
+    published = NOW - timedelta(days=request.param)
+    with closing(Postgres(database)) as db:
+        seed(db, context(at=published), inputs().model_copy(update={"cards": {card.sku: card}}))
+        yield db, published
+
+
+def test_subscription_and_reversals(archive):
+    pg, published = archive
     billing = Portfolio(pg)
     ctx = context("admin")
     begin = date(2026, 9, 1)
@@ -102,6 +116,12 @@ def test_subscription_and_reversals(pg):
         billing.contract(ctx, terms)
     for delta in range(10, 17):
         historical(pg, delta)
+    if published == NOW:
+        with pytest.raises(RuleError, match="архивная"):
+            billing.contract(ctx, terms)
+        with pg(ctx) as tx:
+            assert tx.portfolio.terms() is None
+        return
     billing.contract(ctx, terms)
     with pytest.raises(RuleError):
         billing.charge(ctx, fee)

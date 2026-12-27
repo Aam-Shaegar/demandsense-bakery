@@ -134,14 +134,18 @@ def test_feedback_signals_and_grants(pg, database):
     command = CloseRequest(key="end", counted={"initial": 4})
     with pytest.raises(Conflict, match="касс"):
         CloseShift(pg).execute(context("lead"), "day", command)
-    Desk(pg).reconcile_pos(context("lead"), "day", "Чеки сверены")
-    CloseShift(pg).execute(context("lead"), "day", command)
-    count = service.settle(context("worker"), "day")
-    assert count > 0 and service.settle(context("worker"), "day") == count
+    end = NOW + timedelta(minutes=30)
+    lead = context("lead", at=end)
+    worker = context("worker", at=end)
+    Desk(pg).reconcile_pos(lead, "day", "Чеки сверены")
+    CloseShift(pg).execute(lead, "day", command)
+    count = service.settle(worker, "day")
+    assert count == 1 and service.settle(worker, "day") == count
     training = Postgres(database, "ds_training")
     try:
-        with training(context()) as tx:
-            assert len(tx.samples(NOW - timedelta(days=1), NOW)) == count
+        with training(worker) as tx:
+            assert len(tx.samples(NOW - timedelta(days=1), end)) == count
+            assert not tx.samples(NOW - timedelta(days=1), NOW)
             assert tx.db.execute("SELECT has_table_privilege('events','SELECT')").fetchone() == (
                 False,
             )

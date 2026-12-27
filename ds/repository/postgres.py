@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 import psycopg
@@ -8,7 +8,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from ds.domain.bakery import Card, Conflict, Missing, Plan, Shift, Store
+from ds.domain.bakery import Card, Conflict, Missing, Plan, PublishedCard, Shift, Store
 from ds.domain.events import Balance, Event, replay
 from ds.domain.observations import Sample, Signal
 from ds.domain.planning import Inputs, SavedForecast
@@ -247,18 +247,41 @@ class PgUnit:
         SELECT DISTINCT ON (sku) body FROM cards WHERE network=%s AND store=%s AND valid_from<=%s
         AND (NOT %s OR body->>'approved'='true') AND created_at<=%s ORDER BY sku,revision DESC
         """,
-            (*self.scope, at, approved, self.ctx.now),
+            (*self.scope, at, approved, min(self.ctx.now, at)),
         )
         return {row["sku"]: Card.model_validate(row) for (row,) in rows}
 
+    def card_history(self, start: datetime, stop: datetime) -> tuple[PublishedCard, ...]:
+        if stop <= start:
+            return ()
+        rows = self.db.execute(
+            """
+        WITH known AS (
+            SELECT sku,revision,body,created_at,
+                   max(revision) FILTER (WHERE greatest(valid_from, created_at)<=%s) OVER (PARTITION BY sku) AS initial
+            FROM cards WHERE network=%s AND store=%s AND body->>'approved'='true'
+            AND valid_from<%s AND created_at<%s AND created_at<=%s
+        )
+        SELECT body,created_at FROM known
+        WHERE initial IS NULL OR revision>=initial ORDER BY sku,revision DESC
+        """,
+            (start, *self.scope, stop, stop, self.ctx.now),
+        )
+        return tuple(
+            PublishedCard(card=Card.model_validate(body), recorded=recorded)
+            for body, recorded in rows
+        )
+
     def inputs(self, shift: str, lock: bool = False) -> Inputs:
         query = sql.SQL(
-            "SELECT body,generation,revision,complete_to,cash_paused FROM shifts WHERE network=%s AND store=%s AND id=%s {}"
+            "SELECT body,generation,revision,complete_to,cash_paused,closed_at FROM shifts WHERE network=%s AND store=%s AND id=%s {}"
         ).format(sql.SQL("FOR UPDATE" if lock else ""))
         row = self.db.execute(query, (*self.scope, shift)).fetchone()
         if not row:
             raise Missing("Смена недоступна")
         value = Shift.model_validate(row[0])
+        last = min(value.end, row[5] or value.end) - timedelta(microseconds=1)
+        as_of = max(value.start, min(self.ctx.now, last))
         return Inputs(
             store=self.store_info(),
             shift=value,
@@ -270,7 +293,7 @@ class PgUnit:
             deployment=self.releases.route().generation,
             unresolved=len(self.exchange.pending(shift)),
             approved=self.plans.get(shift, approved=True),
-            cards=self.cards(max(self.ctx.now, value.start)),
+            cards=self.cards(as_of),
             balance=replay(self.events.as_of(shift, self.ctx.now)),
         )
 
@@ -397,7 +420,7 @@ class PgUnit:
             for (body,) in self.db.execute(
                 """
             SELECT DISTINCT ON(id) body FROM signals WHERE network=%s AND store=%s
-            AND received<=%s AND issued<=%s AND (body->>'at')::timestamptz BETWEEN %s - interval '1 day' AND %s + interval '2 days' ORDER BY id,issued DESC
+            AND received<=%s AND issued<=%s AND received<=(body->>'at')::timestamptz AND (body->>'at')::timestamptz BETWEEN %s - interval '1 day' AND %s + interval '2 days' ORDER BY id,issued DESC
         """,
                 (*self.scope, at, at, at, at),
             )

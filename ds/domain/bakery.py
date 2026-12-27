@@ -85,6 +85,15 @@ class Card(Entity):
         return self
 
 
+class PublishedCard(Entity):
+    card: Card
+    recorded: Instant
+
+    @property
+    def effective(self) -> datetime:
+        return max(self.recorded, self.card.valid_from)
+
+
 class Oven(Entity):
     id: Id
     name: Label

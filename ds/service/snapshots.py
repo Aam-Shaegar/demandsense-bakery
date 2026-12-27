@@ -69,6 +69,10 @@ class SnapshotBuilder:
                 ),
                 "events": [e.model_dump(mode="json") for e in events],
                 "signals": tx.signals(ctx.now),
+                "versions": [
+                    record.model_dump(mode="json")
+                    for record in tx.card_history(data.shift.start, min(ctx.now, data.shift.end))
+                ],
                 "history": [
                     row.model_dump(mode="json")
                     for row in tx.samples(ctx.now - timedelta(weeks=10), ctx.now)

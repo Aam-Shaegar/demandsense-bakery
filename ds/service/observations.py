@@ -33,7 +33,15 @@ class Feedback:
                 raise RuleError("Дождитесь кассы или завершите сверку до закрытия")
             signals = tx.issued(data.shift.start, stop)
             rows = observations(
-                ctx.network, data.store, data.shift, data.cards, events, signals, ctx.now, stop
+                ctx.network,
+                data.store,
+                data.shift,
+                data.cards,
+                events,
+                signals,
+                ctx.now,
+                stop,
+                tx.card_history(data.shift.start, stop),
             )
             tx.append_samples(rows)
             tx.audit("samples", shift, {"count": len(rows)})

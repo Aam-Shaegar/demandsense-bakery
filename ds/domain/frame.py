@@ -1,10 +1,21 @@
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from functools import cache
 from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
-from ds.domain.bakery import Card, Count, Entity, Id, Instant, RuleError, Shift, Store
+from ds.domain.bakery import (
+    Card,
+    Count,
+    Entity,
+    Id,
+    Instant,
+    PublishedCard,
+    RuleError,
+    Shift,
+    Store,
+)
 from ds.domain.events import Balance, Event, Movement, Prepare, Recount, Start, Yield
 from ds.domain.observations import ObservationBuilder, Sample, Signal, half_hour
 from ds.domain.planning import ForecastQuery
@@ -19,24 +30,47 @@ def observations(
     signals: list[Signal],
     received: datetime,
     stop: datetime,
+    versions: tuple[PublishedCard, ...] | None = None,
 ) -> list[Sample]:
     if stop <= shift.start or store.daily_only:
         return []
     slices = ObservationBuilder().from_ledger(
         shift.start, stop, events, list(cards), timezone=store.timezone
     )
-    related: dict[str, set[str]] = defaultdict(set)
-    for sku, card in cards.items():
-        for other in card.substitutes:
-            related[other].add(sku)
+    history: dict[str, list[PublishedCard]] = defaultdict(list)
+    for edition in versions or ():
+        history[edition.card.sku].append(edition)
+    for entries in history.values():
+        entries.sort(key=lambda e: e.card.version, reverse=True)
+
+    @cache
+    def known_at(at: datetime) -> tuple[dict[str, Card], dict[str, set[str]]]:
+        current = cards
+        if versions is not None:
+            current = {}
+            for sku, editions in history.items():
+                for edition in editions:
+                    if edition.effective <= at:
+                        current[sku] = edition.card
+                        break
+        related: dict[str, set[str]] = defaultdict(set)
+        for sku, card in current.items():
+            for other in card.substitutes:
+                related[other].add(sku)
+        return current, related
+
     info = {(s.sku, s.at): s for s in signals if s.received <= s.at}
     batches = {
         e.detail.load.id: e.detail.load.card.sku for e in events if isinstance(e.detail, Start)
     }
     result = []
-    for sku, card in cards.items():
+    for sku in cards:
         for section in slices[sku]:
             start, until = section.start, section.until
+            current, related = known_at(start)
+            if sku not in current:
+                continue
+            card = current[sku]
             others = [
                 part
                 for other in related[sku]
@@ -106,6 +140,7 @@ class Frame(Entity):
     history: list[Sample]
     daily: tuple[DailyTotal, ...] = ()
     sources: dict[str, int]
+    versions: tuple[PublishedCard, ...] | None = None
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -121,6 +156,11 @@ class Frame(Entity):
             for row in self.history
         ):
             raise ValueError("Проверьте время и принадлежность истории")
+        if self.versions is not None and (
+            any(v.recorded > cut or not v.card.approved for v in self.versions)
+            or len({(v.card.sku, v.card.version) for v in self.versions}) != len(self.versions)
+        ):
+            raise ValueError("Повтор, черновик или версия карты из будущего")
         if self.daily and (
             not self.data.store.daily_only
             or any(t.closed > cut for t in self.daily)
@@ -159,6 +199,7 @@ class Frame(Entity):
             self.signals,
             data.as_of,
             min(data.shift.end, data.as_of),
+            self.versions,
         )
 
 
