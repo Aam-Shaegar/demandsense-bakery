@@ -61,8 +61,38 @@ def summarize(
     )
 
 
+def daily_draw(frame: Frame, query: ForecastQuery) -> Draw:
+    slots = grid(query, frame.data.store.timezone)
+    paths: list[dict[str, tuple[int, ...]]] = [{}, {}, {}]
+    day = frame.data.store.day(query.start)
+    cold = set()
+    for sku in query.sku_ids:
+        values = [
+            t.units[sku] for t in frame.daily if sku in t.units and t.day.weekday() == day.weekday()
+        ]
+        if not values:
+            cold.add(sku)
+            continue
+        for path, quantity in zip(
+            paths, (min(values), round(median(values)), max(values)), strict=True
+        ):
+            cumulative = [
+                round(quantity * ((end - query.start) / (query.until - query.start)))
+                for _, end in slots
+            ]
+            path[sku] = tuple(
+                after - before
+                for before, after in zip([0, *cumulative[:-1]], cumulative, strict=True)
+            )
+    return Draw(
+        "season-1", Paths(paths=tuple(paths), weights=(0.2, 0.6, 0.2), weak=True), frozenset(cold)
+    )
+
+
 class Seasonal:
     def draw(self, frame: Frame, query: ForecastQuery) -> Draw:
+        if frame.data.store.daily_only:
+            return daily_draw(frame, query)
         season = SeasonalIndex(frame.samples())
         slots = grid(query, frame.data.store.timezone)
         paths: list[dict[str, tuple[int, ...]]] = [{}, {}, {}]

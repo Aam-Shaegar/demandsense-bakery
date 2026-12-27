@@ -1,10 +1,10 @@
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
-from ds.domain.bakery import Card, Entity, Id, Instant, RuleError, Shift, Store
+from ds.domain.bakery import Card, Count, Entity, Id, Instant, RuleError, Shift, Store
 from ds.domain.events import Balance, Event, Movement, Recount, Start, Yield
 from ds.domain.observations import ObservationBuilder, Sample, Signal, half_hour
 from ds.domain.planning import ForecastQuery
@@ -87,6 +87,13 @@ class Current(Entity):
     deployment: int = 0
 
 
+class DailyTotal(Entity):
+    shift: Id
+    day: date
+    units: dict[Id, Count]
+    closed: Instant
+
+
 class Frame(Entity):
     schema_version: Literal["features-1"] = Field(alias="schema")
     network: Id
@@ -95,6 +102,7 @@ class Frame(Entity):
     events: list[Event]
     signals: list[Signal]
     history: list[Sample]
+    daily: tuple[DailyTotal, ...] = ()
     sources: dict[str, int]
 
     @model_validator(mode="after")
@@ -111,6 +119,12 @@ class Frame(Entity):
             for row in self.history
         ):
             raise ValueError("Проверьте время и принадлежность истории")
+        if self.daily and (
+            not self.data.store.daily_only
+            or any(t.closed > cut for t in self.daily)
+            or len({t.day for t in self.daily}) != len(self.daily)
+        ):
+            raise ValueError("Проверьте даты суточных итогов")
         return self
 
     def check(self, network: str, query: ForecastQuery) -> None:
@@ -121,6 +135,14 @@ class Frame(Entity):
             or not set(query.sku_ids) <= self.data.cards.keys()
             or query.until > self.data.shift.end
             or query.start < self.data.shift.start
+            or (
+                self.data.store.daily_only
+                and (
+                    query.start != self.data.shift.start
+                    or query.until != self.data.shift.end
+                    or query.as_of >= query.start
+                )
+            )
         ):
             raise RuleError("Запрос не соответствует разрешённому снимку")
 

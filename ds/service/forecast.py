@@ -79,7 +79,7 @@ class ForecastService:
         if saved:
             return match(saved, query)
         frame = read_frame(self.db, self.objects, ctx, query)
-        engine = self.models.get(ctx.network)
+        engine = Seasonal() if frame.data.store.daily_only else self.models.get(ctx.network)
         if engine is None:
             raise PredictionFailed("Модель сети недоступна")
         draw = engine.draw(frame, query)

@@ -736,16 +736,24 @@ export function PlanDay(p: PanelProps) {
         )}
         <section className="card detail">
           <div className="row">
-            <h2>{forecast ? "Прогноз спроса" : "Заказы и остатки"}</h2>
+            <h2>
+              {forecast
+                ? store.daily_only
+                  ? "Продажи за день"
+                  : "Прогноз спроса"
+                : "Заказы и остатки"}
+            </h2>
             <ChartNoAxesCombined />
           </div>
           {forecast ? (
             <>
               <p>
                 {item?.card.name ?? "Смена"} ·{" "}
-                {forecast.source === "seasonal"
-                  ? "Сезонная оценка"
-                  : "До закрытия"}
+                {store.daily_only
+                  ? "По итогам прошлых недель"
+                  : forecast.source === "seasonal"
+                    ? "Сезонная оценка"
+                    : "До закрытия"}
               </p>
               {estimate && estimate.status === "ok" && (
                 <div className="forecast">

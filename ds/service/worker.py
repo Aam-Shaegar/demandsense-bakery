@@ -78,8 +78,10 @@ class Dispatcher:
                 current = tx.plans.get(shift)
                 if data.balance.closed or data.shift.end <= ctx.now:
                     return "closed"
-                if data.cash_paused or (
-                    current and current.state == "draft" and current.solver == "manual"
+                if (
+                    (data.store.daily_only and data.shift.contains(ctx.now))
+                    or data.cash_paused
+                    or (current and current.state == "draft" and current.solver == "manual")
                 ):
                     return "manual"
             plan = self.replan.execute(ctx, shift, operation)

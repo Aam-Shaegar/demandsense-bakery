@@ -326,6 +326,11 @@ class Planner:
                 if run.forecast.fallback
                 else "Для этой точки действует сезонная медиана."
             )
+        if run.data.store.daily_only:
+            alerts.append(
+                "Только суточные продажи. Для сравнения вариантов объём распределён равномерно. "
+                "Проверьте время загрузок вручную. Внутридневное наличие неизвестно."
+            )
         excluded = sorted(set(run.query.sku_ids) - usable)
         if excluded:
             alerts.append(
