@@ -33,6 +33,11 @@ test("План, экраны, планшет без сети и повтор д�
     ),
   ).toHaveLength(0);
   await shot(page, "plan");
+  await page.getByRole("button", { name: /Маржа по факту/ }).press("Enter");
+  await expect(
+    page.getByRole("dialog", { name: "Разбор смены" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Список", exact: true }).click();
   await expect(page.getByRole("table").first()).toBeVisible();
   await page.getByRole("button", { name: "Изменить партию" }).click();
@@ -50,6 +55,13 @@ test("План, экраны, планшет без сети и повтор д�
     await page.getByRole("button", { name, exact: true }).click();
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
     if (file === "network") {
+      const row = page.getByRole("table").first().getByRole("row").nth(1);
+      await row.getByRole("button").click();
+      const outcome = page.getByRole("dialog", { name: "Разбор смены" });
+      await expect(outcome).toContainText("Время без товара");
+      await expect(outcome).toContainText("Фактическая маржа");
+      await shot(page, "outcome");
+      await outcome.getByRole("button", { name: "Закрыть окно" }).click();
       await expect(page.getByText("Пока не расширять пилот")).toBeVisible();
       await expect(page.getByText("+0,6 п. п.", { exact: true })).toBeVisible();
       await page.getByText("Доверительные интервалы 95% и группы").click();

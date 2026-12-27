@@ -10,7 +10,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { Dialog, Empty, Field, Metric, Product, Reasons } from "./ui";
-import type { Card, PanelProps, Total } from "./types";
+import { Outcome } from "./outcome";
+import type { Card, PanelProps, Total, View } from "./types";
 
 import { useRows, Wait, MonthPanel, HealthPanel, PilotPanel } from "./reports";
 export function Cards(p: PanelProps) {
@@ -626,10 +627,23 @@ export function Exchange(p: PanelProps) {
 export function Network(p: PanelProps) {
   const { rows, error } = useRows<Total[]>("network", p);
   const [filter, setFilter] = useState("");
+  const [drill, setDrill] = useState<View>();
+  const [reading, setReading] = useState(false);
+  async function inspect(row: Total) {
+    setReading(true);
+    try {
+      setDrill(await api<View>("shifts/" + row.shift, row.store));
+    } catch (e) {
+      p.notify(message(e), true);
+    } finally {
+      setReading(false);
+    }
+  }
   if (!rows || error) return <Wait error={error} />;
   const list = rows.filter((r) => !filter || r.day === filter);
-  const sum = (field: "revenue" | "margin" | "waste" | "absence") =>
-    list.reduce((v, r) => v + r[field], 0);
+  const sum = (
+    field: "revenue" | "margin" | "waste" | "absence" | "unknown_minutes",
+  ) => list.reduce((v, r) => v + r[field], 0);
   const max = Math.max(1, ...list.map((r) => Math.abs(r.margin)));
   return (
     <>
@@ -662,7 +676,19 @@ export function Network(p: PanelProps) {
         <Metric name="Выручка" value={rub(sum("revenue"))} />
         <Metric name="Маржа" value={rub(sum("margin"))} />
         <Metric name="Списания" value={sum("waste") + " шт."} />
-        <Metric name="Нет на витрине" value={sum("absence") + " мин"} />
+        <Metric
+          name="Нет на витрине"
+          value={
+            list.some((r) => r.availability_known)
+              ? sum("absence") + " мин"
+              : "Нет данных"
+          }
+          detail={
+            sum("unknown_minutes")
+              ? "Нет наблюдений · " + sum("unknown_minutes") + " мин"
+              : undefined
+          }
+        />
       </div>
       <section className="card detail">
         <h2>Результаты по точкам</h2>
@@ -685,21 +711,12 @@ export function Network(p: PanelProps) {
               </thead>
               <tbody>
                 {list.map((r) => (
-                  <tr key={r.store + r.shift}>
+                  <tr key={r.store + "/" + r.shift}>
                     <td>
                       <button
                         className="text"
-                        onClick={() =>
-                          p
-                            .select(
-                              r.store,
-                              r.shift,
-                              p.work.profile.roles.includes("manager")
-                                ? "plan"
-                                : "network",
-                            )
-                            .catch((e) => p.notify(message(e), true))
-                        }
+                        disabled={reading}
+                        onClick={() => void inspect(r)}
                       >
                         {r.name} <ArrowRight />
                       </button>
@@ -718,7 +735,9 @@ export function Network(p: PanelProps) {
                       </div>
                     </td>
                     <td>{r.waste_rate ?? "—"}</td>
-                    <td>{r.absence} мин</td>
+                    <td>
+                      {r.availability_known ? r.absence + " мин" : "Нет данных"}
+                    </td>
                     <td>{r.closed ? "Закрыта" : "В работе"}</td>
                   </tr>
                 ))}
@@ -729,30 +748,26 @@ export function Network(p: PanelProps) {
           <Empty>За выбранный период нет смен</Empty>
         )}
       </section>
+      {drill && (
+        <Outcome
+          view={drill}
+          close={() => setDrill(undefined)}
+          openPlan={
+            p.work.profile.roles.includes("manager")
+              ? () => {
+                  void p
+                    .select(drill.data.store.id, drill.data.shift.id, "plan")
+                    .catch((e) => p.notify(message(e), true));
+                }
+              : undefined
+          }
+        />
+      )}
       <PilotPanel {...p} />
       <div className="split">
         <MonthPanel {...p} />
         <HealthPanel {...p} />
       </div>
-      {p.work.view.totals && (
-        <section className="card detail">
-          <h2>
-            {p.work.view.data.store.name} · {p.work.view.totals.day}
-          </h2>
-          <div className="line">
-            Себестоимость выпуска <b>{rub(p.work.view.totals.costs)}</b>
-          </div>
-          <div className="line">
-            Запуски печей <b>{rub(p.work.view.totals.startup)}</b>
-          </div>
-          <div className="line">
-            Утилизация и сверхурочные{" "}
-            <b>
-              {rub(p.work.view.totals.disposal + p.work.view.totals.overtime)}
-            </b>
-          </div>
-        </section>
-      )}
     </>
   );
 }

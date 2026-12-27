@@ -10,6 +10,7 @@ class CloseRequest(Entity):
     key: Id
     counted: dict[Id, Count]
     reason: Label | None = None
+    cash_reason: Label | None = None
 
 
 class CloseShift:
@@ -32,12 +33,24 @@ class CloseShift:
                 ):
                     return {"closed": True, "differences": {}}
                 raise Conflict("Смена уже закрыта")
+            if ctx.now <= data.shift.start:
+                raise Conflict("Смена ещё не началась")
             if balance.conflicts or tx.exchange.pending(shift):
                 raise Conflict("Остались неразобранные расхождения")
             if any(not b.yielded for b in balance.batches.values()):
                 raise Conflict("Не указан выход начатой партии")
             if set(request.counted) != set(balance.lots):
                 raise RuleError("Нужен пересчёт каждой партии")
+            if (
+                data.cash_paused
+                or data.complete_to is None
+                or data.complete_to < min(ctx.now, data.shift.end)
+            ):
+                if not request.cash_reason or not request.cash_reason.strip():
+                    raise Conflict("Сверьте кассу до конца смены и подтвердите результат")
+                ctx.require("lead")
+                tx.reconcile_pos(shift)
+                tx.audit("manual_check", shift, {"reason": request.cash_reason})
             diff = {
                 batch: value - balance.lots[batch].quantity
                 for batch, value in request.counted.items()

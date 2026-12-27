@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, model_validator
 
 from ds.domain.bakery import Count, Entity, Id, Instant, Money, RuleError
-from ds.domain.events import Check, Event, Movement, Opening, Recount, Sale, replay
+from ds.domain.events import Balance, Check, Event, Movement, Opening, Recount, Sale, replay
 
 
 class Change(Entity):
@@ -59,7 +59,12 @@ def _emit(
 
 class ObservationBuilder:
     def build(
-        self, start: datetime, until: datetime, initial: int | None, changes: list[Change]
+        self,
+        start: datetime,
+        until: datetime,
+        initial: int | None,
+        changes: list[Change],
+        timezone: str = "UTC",
     ) -> list[Slice]:
         if start >= until or (initial is not None and initial < 0):
             raise RuleError("Проверьте границы и начальный остаток")
@@ -68,8 +73,15 @@ class ObservationBuilder:
         stock = initial
         result: list[Slice] = []
         boundary = start
+        zone = ZoneInfo(timezone)
         while boundary < until:
-            end = min(boundary + timedelta(minutes=30), until)
+            local = boundary.astimezone(zone)
+            step = timedelta(
+                minutes=30 - local.minute % 30,
+                seconds=-local.second,
+                microseconds=-local.microsecond,
+            )
+            end = min(boundary + step, until)
             segment = boundary
             sales = 0
             initial_stock = stock
@@ -80,9 +92,9 @@ class ObservationBuilder:
                 position += 1
                 if change.reserved > change.units:
                     raise RuleError("Предзаказ больше продажи")
-                if change.kind in ("refill", "count") and (
-                    change.kind == "refill" or change.units > 0
-                ):
+                if change.kind == "count" and stock == change.units:
+                    continue
+                if change.kind in ("refill", "count"):
                     if change.kind == "count" and stock != change.units and stock != 0:
                         stock = None
                     _emit(result, segment, change.at, initial_stock, stock, depleted, sales)
@@ -96,9 +108,6 @@ class ObservationBuilder:
                     depleted = segment if stock == 0 else None
                 elif change.kind == "unknown":
                     stock = None
-                elif change.kind == "count":
-                    stock = 0
-                    depleted = depleted or change.at
                 elif stock is not None:
                     if change.kind == "sale":
                         sales += change.units - change.reserved
@@ -110,9 +119,15 @@ class ObservationBuilder:
         return result
 
     def from_ledger(
-        self, start: datetime, until: datetime, events: list[Event], skus: list[str]
+        self,
+        start: datetime,
+        until: datetime,
+        events: list[Event],
+        skus: list[str],
+        balance: Balance | None = None,
+        timezone: str = "UTC",
     ) -> dict[str, list[Slice]]:
-        balance = replay(events)
+        balance = balance or replay(events)
         timeline: dict[str, list[Change]] = defaultdict(list)
         shelf: dict[str, int] = defaultdict(int)
         order = {"opening": 0, "transfer_in": 0, "shelf": 1, "sale": 2}
@@ -121,17 +136,28 @@ class ObservationBuilder:
         ):
             item = event.detail
             if isinstance(item, Opening):
-                shelf[item.lot.batch] = item.lot.shelf
-                timeline[item.lot.sku].append(
-                    Change(kind="refill", at=event.at, units=item.lot.shelf)
-                )
+                sku = item.lot.sku
+                quantity = item.lot.shelf if event.at < item.lot.expires else 0
+                shelf[item.lot.batch] = quantity
+                if quantity or not timeline[sku]:
+                    timeline[sku].append(
+                        Change(
+                            kind="refill" if timeline[sku] else "count", at=event.at, units=quantity
+                        )
+                    )
             elif isinstance(item, Movement):
                 lot = balance.lots[item.batch]
                 if event.at >= lot.expires:
                     continue
                 if item.kind == "shelf":
                     shelf[lot.batch] += item.units
-                    timeline[lot.sku].append(Change(kind="refill", at=event.at, units=item.units))
+                    timeline[lot.sku].append(
+                        Change(
+                            kind="refill" if timeline[lot.sku] else "count",
+                            at=event.at,
+                            units=item.units,
+                        )
+                    )
                 else:
                     taken = min(shelf[lot.batch], item.units)
                     shelf[lot.batch] -= taken
@@ -153,10 +179,10 @@ class ObservationBuilder:
                 timeline[balance.lots[item.batch].sku].append(Change(kind="unknown", at=event.at))
         for lot in balance.lots.values():
             if lot.expires < until and shelf[lot.batch]:
-                timeline[lot.sku].append(
-                    Change(kind="remove", at=lot.expires, units=shelf[lot.batch])
+                timeline[lot.sku].insert(
+                    0, Change(kind="remove", at=lot.expires, units=shelf[lot.batch])
                 )
-        return {sku: self.build(start, until, 0, timeline[sku]) for sku in skus}
+        return {sku: self.build(start, until, None, timeline[sku], timezone) for sku in skus}
 
 
 class Signal(Entity):

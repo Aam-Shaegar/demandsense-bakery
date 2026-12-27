@@ -711,6 +711,7 @@ export function Baker(p: PanelProps) {
                 }>(path + "/close", store.id, "POST", {
                   key: uid(),
                   counted,
+                  cash_reason: field(f, "cash_reason") || null,
                   reason: field(f, "reason") || null,
                 });
                 if (!r.closed) discrepancies = r.differences;
@@ -724,9 +725,24 @@ export function Baker(p: PanelProps) {
             }}
           >
             <p>
-              Введите пересчитанный остаток каждой партии. Закрытая смена не
-              принимает новые факты.
+              Убедитесь, что все планшеты отправили очередь. Введите
+              пересчитанный остаток каждой партии. Закрытая смена не принимает
+              новые факты.
             </p>
+            {(data.cash_paused ||
+              !data.complete_to ||
+              date(data.complete_to) < Math.min(p.now, date(shift.end))) && (
+              <label>
+                Подтверждаю сверку кассы до закрытия
+                <input
+                  name="cash_reason"
+                  required
+                  maxLength={120}
+                  placeholder="Как проверена полнота чеков"
+                  pattern=".*\S.*"
+                />
+              </label>
+            )}
             {Object.values(balance.lots).map((lot) => (
               <Field
                 key={lot.batch}

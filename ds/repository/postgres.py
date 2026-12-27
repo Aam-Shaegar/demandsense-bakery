@@ -184,7 +184,7 @@ class PgUnit:
 
     def reconcile_pos(self, shift: str) -> None:
         self.db.execute(
-            "UPDATE shifts SET complete_to=%s,cash_paused=false,generation=generation+1 WHERE network=%s AND store=%s AND id=%s",
+            "UPDATE shifts SET complete_to=LEAST(%s, (body->>'end')::timestamptz),cash_paused=false,generation=generation+1 WHERE network=%s AND store=%s AND id=%s",
             (self.ctx.now, *self.scope, shift),
         )
 

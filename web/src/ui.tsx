@@ -97,14 +97,24 @@ export function Metric({
   name,
   value,
   detail,
+  open,
 }: {
+  open?: () => void;
   name: string;
   value: ReactNode;
   detail?: ReactNode;
 }) {
   return (
     <div className="metric">
-      <span>{name}</span>
+      <span>
+        {open ? (
+          <button className="text" onClick={open}>
+            {name} ↗
+          </button>
+        ) : (
+          name
+        )}
+      </span>
       <strong>{value}</strong>
       {detail && <small>{detail}</small>}
     </div>

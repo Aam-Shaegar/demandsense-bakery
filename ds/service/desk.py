@@ -177,12 +177,13 @@ class Desk:
                 data.balance.closed
                 or data.unresolved
                 or not reason.strip()
-                or not data.shift.contains(ctx.now)
+                or ctx.now < data.shift.start
             ):
                 raise Conflict("Требуется открытая смена, завершённая сверка строк и причина")
             tx.reconcile_pos(shift)
             tx.audit("manual_check", shift, {"reason": reason})
-            tx.enqueue("replan", f"resume-{shift}-{data.generation}", {"shift": shift})
+            if ctx.now < data.shift.end and not data.store.daily_only:
+                tx.enqueue("replan", f"resume-{shift}-{data.generation}", {"shift": shift})
             tx.commit()
 
     def cards(self, ctx: Context) -> list[Card]:

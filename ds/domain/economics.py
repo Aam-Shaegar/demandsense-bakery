@@ -1,40 +1,38 @@
-from collections import Counter
-from datetime import datetime
-
-from ds.domain.events import Check, Event, Movement, Opening, Sale
+from ds.domain.events import Event, Movement, Note
+from ds.domain.observations import ObservationBuilder
 from ds.domain.planning import Inputs
 
 
-def absence(data: Inputs, events: list[Event]) -> dict[str, int]:
-    quantities: Counter[str] = Counter()
-    empty: dict[str, datetime] = {}
-    elapsed: Counter[str] = Counter()
+def availability_minutes(data: Inputs, events: list[Event]) -> tuple[dict[str, int], int]:
     until = min(data.as_of, data.shift.end)
-    for event in sorted(events, key=lambda e: e.at):
-        if event.at > until:
-            break
-        detail = event.detail
-        if isinstance(detail, Opening):
-            sku = detail.lot.sku
-            quantities[sku] += detail.lot.shelf
-        elif isinstance(detail, Check):
-            sku = detail.sku
-            quantities[sku] = 0 if detail.kind == "empty" else detail.units
-        elif isinstance(detail, Movement):
-            sku = data.balance.lots[detail.batch].sku
-            quantities[sku] += detail.units if detail.kind == "shelf" else -detail.units
-        elif isinstance(detail, Sale) and detail.kind == "sale":
-            sku = detail.sku
-            quantities[sku] -= detail.units
-        else:
-            continue
-        if quantities[sku] <= 0:
-            empty.setdefault(sku, event.at)
-        elif sku in empty:
-            elapsed[sku] += int((event.at - empty.pop(sku)).total_seconds())
-    for sku, start in empty.items():
-        elapsed[sku] += max(0, int((until - start).total_seconds()))
-    return {sku: int(seconds / 60) for sku, seconds in elapsed.items()}
+    for event in events:
+        if isinstance(event.detail, Note) and event.detail.kind == "closed":
+            until = min(until, event.at)
+    if until <= data.shift.start:
+        return {}, 0
+    skus = sorted(set(data.cards) | {lot.sku for lot in data.balance.lots.values()})
+    if data.store.daily_only:
+        return {}, int((until - data.shift.start).total_seconds() * len(skus) / 60)
+    slices = ObservationBuilder().from_ledger(
+        data.shift.start,
+        until,
+        events,
+        skus,
+        balance=data.balance,
+        timezone=data.store.timezone,
+    )
+    unknown = sum(
+        (section.until - section.start).total_seconds()
+        for parts in slices.values()
+        for section in parts
+        if section.label == "unknown"
+    )
+    empty = {
+        sku: sum(p.empty_seconds for p in parts if p.label != "unknown") // 60
+        for sku, parts in slices.items()
+        if any(p.label != "unknown" for p in parts)
+    }
+    return empty, int(unknown / 60)
 
 
 def actual(data: Inputs, events: list[Event]) -> dict:
@@ -61,7 +59,7 @@ def actual(data: Inputs, events: list[Event]) -> dict:
             card = origin.load.card if origin else data.cards.get(balance.lots[item.batch].sku)
             if card:
                 disposal += card.disposal * item.units
-    unavailable = absence(data, events)
+    unavailable, unknown = availability_minutes(data, events)
     return {
         "store": data.store.id,
         "name": data.store.name,
@@ -76,11 +74,14 @@ def actual(data: Inputs, events: list[Event]) -> dict:
         "margin": balance.revenue - costs - startup - disposal - overtime,
         "sold": balance.sold,
         "produced": balance.produced,
+        "rejected": sum(batch.reject for batch in balance.batches.values()),
         "waste": balance.waste,
         "waste_rate": round(100 * balance.waste / balance.produced, 2)
         if balance.produced
         else None,
         "absence": sum(unavailable.values()),
+        "unknown_minutes": unknown,
+        "availability_known": bool(unavailable),
         "absence_by_sku": unavailable,
         "deviations": sum(bool(getattr(e.detail, "reason", None)) for e in events),
     }

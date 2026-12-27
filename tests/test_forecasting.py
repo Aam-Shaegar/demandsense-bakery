@@ -14,6 +14,7 @@ from ds.ml.runtime import Regression, errors
 from ds.ml.train import encode, fixture, train, validate
 from ds.repository.postgres import Postgres
 from ds.service.closing import CloseRequest, CloseShift
+from ds.service.desk import Desk
 from ds.service.observations import Feedback
 from ds.service.snapshots import SnapshotBuilder
 from tests.factory import context
@@ -130,12 +131,11 @@ def test_feedback_signals_and_grants(pg, database):
         tx.commit()
     with pytest.raises(RuleError):
         service.settle(context("worker"), "day")
-    CloseShift(pg).execute(context("lead"), "day", CloseRequest(key="end", counted={"initial": 4}))
-    with pytest.raises(RuleError, match="кассы"):
-        service.settle(context("worker"), "day")
-    with pg(context()) as tx:
-        tx.reconcile_pos("day")
-        tx.commit()
+    command = CloseRequest(key="end", counted={"initial": 4})
+    with pytest.raises(Conflict, match="касс"):
+        CloseShift(pg).execute(context("lead"), "day", command)
+    Desk(pg).reconcile_pos(context("lead"), "day", "Чеки сверены")
+    CloseShift(pg).execute(context("lead"), "day", command)
     count = service.settle(context("worker"), "day")
     assert count > 0 and service.settle(context("worker"), "day") == count
     training = Postgres(database, "ds_training")

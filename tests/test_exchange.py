@@ -67,7 +67,11 @@ def test_ds02_reconcile_crash_and_reverse_import(pg, objects, gateway):
     close = CloseShift(pg)
     for _ in range(2):
         assert close.execute(
-            who("lead", 150), "day", CloseRequest(key="closed", counted={"a": 0, "initial": 0})
+            who("lead", 150),
+            "day",
+            CloseRequest(
+                key="closed", counted={"a": 0, "initial": 0}, cash_reason="Сверено до конца дня"
+            ),
         )["closed"]
     worker = AccountingWorker(Jobs(pg), partner)
     with pytest.raises(ExchangeError):
@@ -148,7 +152,7 @@ def test_atomic_record_and_lead_adjustment(pg):
         assert tx.events.get("tablet", "yield1", 2).detail.good == 11
         assert len(tx.exchange.recent()) == 2
     close = CloseShift(pg)
-    count = CloseRequest(key="count", counted={"a": 10})
+    count = CloseRequest(key="count", counted={"a": 10}, cash_reason="Продаж нет")
     assert close.execute(who("lead", 150), "day", count) == {
         "closed": False,
         "differences": {"a": -1},

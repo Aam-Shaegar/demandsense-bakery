@@ -94,6 +94,7 @@ def complete(bundle, batch, partner):
         and result.waste == 2
     )
     assert not sum(lot.quantity for lot in result.lots.values())
+    bundle.desk.reconcile_pos(at(150, "lead"), "day", "Проверена выгрузка до закрытия")
     assert bundle.close.execute(
         at(150, "lead"), "day", CloseRequest(key="end", counted={batch: 0, "initial": 0})
     )["closed"]

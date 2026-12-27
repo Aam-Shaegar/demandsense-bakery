@@ -37,6 +37,7 @@ import {
   Reasons,
   tone,
 } from "./ui";
+import { Outcome } from "./outcome";
 import type { Load, PanelProps, Plan, Shift, Store, View } from "./types";
 
 const plural = new Intl.PluralRules("ru-RU");
@@ -213,6 +214,7 @@ export function PlanDay(p: PanelProps) {
   const [edit, setEdit] = useState<Load>();
   const [resources, setResources] = useState(false);
   const [compare, setCompare] = useState(false);
+  const [outcome, setOutcome] = useState(false);
   const [changed, setChanged] = useState<Plan>();
   const [draftError, setDraftError] = useState("");
   const [mode, setMode] = useState<"timeline" | "list">("timeline");
@@ -228,7 +230,10 @@ export function PlanDay(p: PanelProps) {
   const candidates = plan?.advice.alternatives ?? [];
   const forecast = plan?.advice.forecast;
   const estimate = forecast?.items.find((i) => i.sku_id === item?.card.sku);
+  const dailyOnly =
+    store.daily_only && p.now >= date(shift.start) && !balance.closed;
   const delayed =
+    !dailyOnly &&
     p.now >= date(shift.start) &&
     !balance.closed &&
     (data.cash_paused ||
@@ -375,7 +380,7 @@ export function PlanDay(p: PanelProps) {
           </button>
           {canEdit && p.work.info.automatic && (
             <button
-              disabled={p.busy || delayed || !!data.unresolved}
+              disabled={p.busy || dailyOnly || delayed || !!data.unresolved}
               onClick={() =>
                 p.run(
                   () => api(path + "/replan", store.id, "POST"),
@@ -401,6 +406,12 @@ export function PlanDay(p: PanelProps) {
           )}
         </div>
       </div>
+      {dailyOnly && (
+        <div className="notice">
+          Касса передаёт суточные итоги. На сегодня доступен ручной план, на
+          завтра можно запросить расчёт.
+        </div>
+      )}
       {delayed && (
         <div className="notice">
           <TriangleAlert />
@@ -446,10 +457,14 @@ export function PlanDay(p: PanelProps) {
         />
         <Metric
           name="Маржа по факту"
+          open={() => setOutcome(true)}
           value={rub(totals?.margin ?? 0)}
           detail={"Выручка · " + rub(balance.revenue)}
         />
       </div>
+      {outcome && (
+        <Outcome view={p.work.view} close={() => setOutcome(false)} />
+      )}
       <section className="card schedule">
         <div className="row">
           <h2>Загрузка печей</h2>

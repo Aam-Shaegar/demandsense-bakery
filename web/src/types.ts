@@ -116,6 +116,7 @@ export type Lot = {
 };
 export type Balance = {
   lots: Record<string, Lot>;
+  sales: Record<string, { batch: string; units: number; estimated: boolean }[]>;
   batches: Record<string, Batch>;
   sold: number;
   revenue: number;
@@ -141,6 +142,10 @@ export type Total = {
   waste: number;
   waste_rate: number | null;
   absence: number;
+  rejected: number;
+  absence_by_sku: Record<string, number>;
+  availability_known: boolean;
+  unknown_minutes: number;
   deviations: number;
 };
 export type Facts = {

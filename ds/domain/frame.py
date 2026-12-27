@@ -22,7 +22,9 @@ def observations(
 ) -> list[Sample]:
     if stop <= shift.start or store.daily_only:
         return []
-    slices = ObservationBuilder().from_ledger(shift.start, stop, events, list(cards))
+    slices = ObservationBuilder().from_ledger(
+        shift.start, stop, events, list(cards), timezone=store.timezone
+    )
     related: dict[str, set[str]] = defaultdict(set)
     for sku, card in cards.items():
         for other in card.substitutes:
