@@ -7,7 +7,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from ds.domain.planning import Forecast, ForecastQuery
 from ds.service.access import Access
 from ds.service.forecast import ForecastService
-from ds.transport.common import guard
+from ds.transport.common import ERRORS, Status, guard
 
 
 def create_forecast_api(
@@ -19,15 +19,16 @@ def create_forecast_api(
         docs_url=None,
         redoc_url=None,
         lifespan=lifespan,
+        responses=ERRORS,
     )
     guard(app, csrf=False)
     authorization = HTTPBearer(auto_error=False)
 
-    @app.get("/health/live")
+    @app.get("/health/live", response_model=Status)
     def live():
         return {"status": "ok"}
 
-    @app.get("/health/ready")
+    @app.get("/health/ready", response_model=Status)
     def check():
         if not ready():
             raise HTTPException(503, "Хранилище или модель недоступны")
@@ -36,13 +37,6 @@ def create_forecast_api(
     @app.post(
         "/ml/v1/forecasts",
         response_model=Forecast,
-        responses={
-            401: {"description": "Нет служебного ключа"},
-            403: {"description": "Другая точка"},
-            404: {"description": "Нет снимка"},
-            409: {"description": "Изменился запрос"},
-            503: {"description": "Отказ зависимости"},
-        },
     )
     def predict(
         query: ForecastQuery,

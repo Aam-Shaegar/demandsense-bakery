@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
@@ -7,8 +8,32 @@ from pydantic import ValidationError
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ds.domain.access import Throttled, Unauthorized
-from ds.domain.bakery import Conflict, Denied, Missing, RuleError
+from ds.domain.bakery import Conflict, Denied, Entity, Missing, RuleError
 from ds.domain.exchange import ExchangeError
+
+
+class Status(Entity):
+    status: Literal["ok", "ready"]
+
+
+class Problem(Entity):
+    detail: str
+
+
+ERRORS: dict[int | str, dict] = {
+    code: {"description": message, "model": Problem}
+    for code, message in (
+        (401, "Нет действующего удостоверения"),
+        (403, "Нет доступа к действию или точке"),
+        (404, "Объект не найден в доступной области"),
+        (409, "Изменился объект или содержимое запроса с тем же ключом"),
+        (413, "Слишком большой запрос"),
+        (422, "Проверьте схему и бизнес-правила"),
+        (428, "Для изменения нужна редакция If-Match"),
+        (429, "Лимит запросов исчерпан"),
+        (503, "Внешняя зависимость недоступна"),
+    )
+}
 
 
 def error_body(status: int, detail: str) -> JSONResponse:

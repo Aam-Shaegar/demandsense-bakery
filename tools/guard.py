@@ -49,6 +49,7 @@ def inspect(name: str, raw: bytes) -> None:
                 "web/package-lock.json",
                 "web/tsconfig.json",
                 "docs/api/application.json",
+                "docs/api/accounting.json",
                 "docs/api/inference.json",
             }
         )

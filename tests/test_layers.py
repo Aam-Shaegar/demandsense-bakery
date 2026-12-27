@@ -91,7 +91,10 @@ def test_container_imports_and_independent_builds():
                     and item.module
                     and item.module.startswith("ds.")
                 ):
-                    modules.append(item.module)
+                    if Path(*item.module.split(".")).is_dir():
+                        modules.extend(f"{item.module}.{n.name}" for n in item.names)
+                    else:
+                        modules.append(item.module)
                 if isinstance(item, ast.Import):
                     modules.extend(n.name for n in item.names if n.name.startswith("ds."))
     assert not any(m.startswith("ds.ml.") or m in {"ds.demo", "ds.lab"} for m in layers["api"])

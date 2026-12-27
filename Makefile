@@ -1,10 +1,13 @@
 export PATH := $(CURDIR)/.venv/bin:$(PATH)
 
-.PHONY: setup check archive web-build full train replay integration
+.PHONY: setup check archive web-build full train replay integration schemas
 setup:
 	uv sync --locked --all-extras
 	git config core.hooksPath .githooks
 	npm --prefix web ci --ignore-scripts --no-fund --no-audit
+
+schemas:
+	python -m tests.schemas
 
 train:
 	LOKY_MAX_CPU_COUNT=1 python -m ds.ml.train --synthetic --out artifacts/training

@@ -1,0 +1,479 @@
+{
+  "components": {
+    "schemas": {
+      "Card": {
+        "additionalProperties": false,
+        "properties": {
+          "approved": {
+            "default": false,
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "bake": {
+            "$ref": "#/components/schemas/Minutes"
+          },
+          "cool": {
+            "$ref": "#/components/schemas/Minutes"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "disposal": {
+            "$ref": "#/components/schemas/Money",
+            "default": 0
+          },
+          "group": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "ingredients": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Positive"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "title": "Ingredients",
+            "type": "object"
+          },
+          "life": {
+            "$ref": "#/components/schemas/Positive"
+          },
+          "markdown": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Markdown",
+            "type": "integer"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "price": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "proof": {
+            "$ref": "#/components/schemas/Minutes",
+            "default": 0
+          },
+          "sku": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "substitutes": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "title": "Substitutes",
+            "type": "array"
+          },
+          "temperature": {
+            "maximum": 400.0,
+            "minimum": 30.0,
+            "title": "Temperature",
+            "type": "integer"
+          },
+          "thaw": {
+            "$ref": "#/components/schemas/Minutes",
+            "default": 0
+          },
+          "tray": {
+            "$ref": "#/components/schemas/Positive"
+          },
+          "valid_from": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Positive"
+          }
+        },
+        "required": [
+          "sku",
+          "name",
+          "group",
+          "version",
+          "valid_from",
+          "tray",
+          "bake",
+          "cool",
+          "temperature",
+          "life",
+          "price",
+          "cost"
+        ],
+        "title": "Card",
+        "type": "object"
+      },
+      "Catalogue": {
+        "additionalProperties": false,
+        "properties": {
+          "cards": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Card"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "confirmed": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Confirmation"
+            },
+            "title": "Confirmed",
+            "type": "array"
+          },
+          "mappings": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Mapping"
+            },
+            "title": "Mappings",
+            "type": "array"
+          },
+          "opening": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/Lot"
+            },
+            "title": "Opening",
+            "type": "array"
+          },
+          "store": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "version": {
+            "const": 1,
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "store"
+        ],
+        "title": "Catalogue",
+        "type": "object"
+      },
+      "Confirmation": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/Document"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "document",
+          "receipt"
+        ],
+        "title": "Confirmation",
+        "type": "object"
+      },
+      "Count": {
+        "maximum": 1000000.0,
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "Document": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "batch": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "key": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "kind": {
+            "enum": [
+              "production",
+              "waste",
+              "correction"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Id"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shift": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "sku": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "units": {
+            "$ref": "#/components/schemas/Count"
+          }
+        },
+        "required": [
+          "id",
+          "shift",
+          "key",
+          "kind",
+          "batch",
+          "sku",
+          "units",
+          "at"
+        ],
+        "title": "Document",
+        "type": "object"
+      },
+      "Id": {
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+        "type": "string"
+      },
+      "Instant": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "Label": {
+        "maxLength": 120,
+        "minLength": 1,
+        "type": "string"
+      },
+      "Lot": {
+        "additionalProperties": false,
+        "properties": {
+          "batch": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "expires": {
+            "$ref": "#/components/schemas/Instant"
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "shelf": {
+            "$ref": "#/components/schemas/Count"
+          },
+          "sku": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "batch",
+          "sku",
+          "quantity",
+          "shelf",
+          "expires"
+        ],
+        "title": "Lot",
+        "type": "object"
+      },
+      "Mapping": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "factor": {
+            "$ref": "#/components/schemas/Positive"
+          },
+          "sku": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        "required": [
+          "code",
+          "unit",
+          "sku",
+          "factor"
+        ],
+        "title": "Mapping",
+        "type": "object"
+      },
+      "Minutes": {
+        "maximum": 1440.0,
+        "minimum": 0.0,
+        "multipleOf": 5.0,
+        "type": "integer"
+      },
+      "Money": {
+        "maximum": 100000000000.0,
+        "minimum": 0.0,
+        "type": "integer"
+      },
+      "Positive": {
+        "maximum": 1000000.0,
+        "minimum": 1.0,
+        "type": "integer"
+      }
+    },
+    "securitySchemes": {
+      "Bearer": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "DemandSense. Контракт HTTP-сервиса учётной базы",
+    "version": "1.0.0-rc.1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/catalogue": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "store",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalogue"
+                }
+              }
+            },
+            "description": "Успех"
+          },
+          "401": {
+            "description": "Технический вход не выполнен"
+          },
+          "403": {
+            "description": "Нет доступа к точке"
+          },
+          "503": {
+            "description": "Учётная система недоступна"
+          }
+        }
+      }
+    },
+    "/documents/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "store",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Confirmation"
+                }
+              }
+            },
+            "description": "Успех"
+          },
+          "401": {
+            "description": "Технический вход не выполнен"
+          },
+          "403": {
+            "description": "Нет доступа к точке"
+          },
+          "404": {
+            "description": "Документ ещё не зарегистрирован"
+          },
+          "503": {
+            "description": "Учётная система недоступна"
+          }
+        }
+      },
+      "put": {
+        "parameters": [
+          {
+            "in": "query",
+            "name": "store",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Document"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Confirmation"
+                }
+              }
+            },
+            "description": "Успех"
+          },
+          "401": {
+            "description": "Технический вход не выполнен"
+          },
+          "403": {
+            "description": "Нет доступа к точке"
+          },
+          "409": {
+            "description": "По тому же ключу зарегистрировано другое содержимое"
+          },
+          "503": {
+            "description": "Учётная система недоступна"
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "Bearer": []
+    }
+  ]
+}

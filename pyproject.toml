@@ -3,19 +3,25 @@ name = "demandsense-bakery"
 version = "1.0.0rc1"
 requires-python = ">=3.14,<3.15"
 dependencies = [
-  "boto3>=1.40,<2",
-  "psycopg[binary,pool]>=3.2,<4",
-  "pydantic>=2.12,<3",
+  "boto3==1.45.8",
+  "psycopg[binary,pool]==3.3.11",
+  "pydantic==2.14.4",
 ]
 
 [project.optional-dependencies]
-http = ["fastapi>=0.120,<1", "uvicorn>=0.38,<1"]
-app = ["httpx>=0.28,<1", "ortools==9.15.6755", "pyotp==2.9.0"]
-model = ["numpy>=2.3,<3", "scipy>=1.16,<2"]
-training = ["scikit-learn>=1.7,<2"]
+http = ["fastapi==0.168.5", "uvicorn==0.58.0"]
+app = ["httpx==0.29.0", "ortools==9.15.6755", "pyotp==2.9.0"]
+model = ["numpy==2.5.5", "scipy==1.18.1"]
+training = ["scikit-learn==1.10.0"]
 
 [dependency-groups]
-dev = ["pytest==9.2.0", "ruff==0.17.8", "pyyaml>=6,<7", "mypy>=1.19,<2"]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.8",
+    "pyyaml==6.0.5",
+    "mypy==1.20.2",
+    "jsonschema==4.26.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, Security
+from fastapi.security import APIKeyCookie, HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import Field, SecretStr
 
 from ds.domain.access import Account, Unauthorized
@@ -19,7 +20,7 @@ from ds.domain.bakery import (
     Shift,
 )
 from ds.domain.billing import Charge, Terms
-from ds.domain.events import Check, Opening
+from ds.domain.events import Balance, Check, Opening
 from ds.domain.exchange import Catalogue, Mapping, ReceiptFile
 from ds.domain.observations import Signal
 from ds.domain.pilot import Day, Design, Trial
@@ -35,7 +36,8 @@ from ds.service.plans import ApprovePlan, ReplanShift
 from ds.service.portfolio import Portfolio
 from ds.service.ports import Context
 from ds.service.releases import Rollout
-from ds.transport.common import guard
+from ds.transport import responses as views
+from ds.transport.common import ERRORS, Status, guard
 
 
 @dataclass(frozen=True)
@@ -107,18 +109,26 @@ def expected(if_match: Annotated[str | None, Header()] = None) -> int:
 
 def create_api(s: Services, lifespan=None) -> FastAPI:
     app = FastAPI(
-        title="DemandSense", version="1.0.0-rc.1", lifespan=lifespan, docs_url=None, redoc_url=None
+        title="DemandSense",
+        version="1.0.0-rc.1",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        responses=ERRORS,
     )
     guard(app)
 
-    def identify(request: Request) -> Account:
-        authorization = request.headers.get("authorization", "")
-        bearer = (
-            authorization.removeprefix("Bearer ") if authorization.startswith("Bearer ") else ""
-        )
-        if authorization and not bearer:
+    session_cookie = APIKeyCookie(name="ds_session", auto_error=False)
+    machine = HTTPBearer(auto_error=False)
+
+    def identify(
+        request: Request,
+        cookie: Annotated[str | None, Security(session_cookie)],
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Security(machine)],
+    ) -> Account:
+        if request.headers.get("authorization") and not credentials:
             raise Unauthorized
-        return s.access.identify(request.cookies.get("ds_session", ""), bearer)
+        return s.access.identify(cookie or "", credentials.credentials if credentials else "")
 
     User = Annotated[Account, Depends(identify)]
 
@@ -128,21 +138,21 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     Ctx = Annotated[Context, Depends(scope)]
     Version = Annotated[int, Depends(expected)]
 
-    @app.get("/health/live")
+    @app.get("/health/live", response_model=Status)
     def live():
         return {"status": "ok"}
 
-    @app.get("/health/ready")
+    @app.get("/health/ready", response_model=Status)
     def ready():
         if not s.ready():
             raise HTTPException(503, "Проверьте подключение к хранилищам")
         return {"status": "ready"}
 
-    @app.get("/api/v1/info")
+    @app.get("/api/v1/info", response_model=views.Information)
     def info():
         return {"training": s.access.local, "automatic": s.replan is not None}
 
-    @app.post("/api/v1/sessions")
+    @app.post("/api/v1/sessions", response_model=views.Session)
     def login(value: Login, request: Request, response: Response):
         token, ttl = s.access.login(
             value.credential.get_secret_value(),
@@ -165,7 +175,7 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
         s.access.revoke(request.cookies.get("ds_session", ""))
         response.delete_cookie("ds_session", path="/")
 
-    @app.get("/api/v1/me")
+    @app.get("/api/v1/me", response_model=views.Profile)
     def me(user: User):
         return {
             "actor": user.actor,
@@ -179,7 +189,12 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     def create_shift(ctx: Ctx, value: Shift) -> Shift:
         return s.desk.create(ctx, value)
 
-    @app.get("/api/v1/shifts/{id}")
+    @app.get(
+        "/api/v1/shifts/{id}",
+        responses={
+            200: {"model": views.Workplace, "headers": {"ETag": {"schema": {"type": "string"}}}}
+        },
+    )
     def shift(id: Id, ctx: Ctx, response: Response):
         result = s.desk.shift(ctx, id)
         response.headers["ETag"] = f'"{result["data"]["revision"]}"'
@@ -208,30 +223,30 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
         ) -> Plan:
             return replan.execute(ctx, id, "manual/" + idempotency_key if idempotency_key else None)
 
-    @app.post("/api/v1/shifts/{id}/actions")
+    @app.post("/api/v1/shifts/{id}/actions", response_model=views.Accepted)
     def actions(
         id: Id, ctx: Ctx, values: Annotated[list[TabletAction], Field(min_length=1, max_length=250)]
     ):
         balance = s.actions.execute(ctx, id, values)
         return {"accepted": [a.key for a in values], "conflicts": balance.conflicts}
 
-    @app.post("/api/v1/shifts/{id}/observations")
+    @app.post("/api/v1/shifts/{id}/observations", response_model=views.ObservationResult)
     def note(id: Id, ctx: Ctx, value: Observation):
         return s.desk.note(ctx, id, value.key, value.detail)
 
-    @app.post("/api/v1/shifts/{id}/resolve/{key}")
+    @app.post("/api/v1/shifts/{id}/resolve/{key}", response_model=Balance)
     def resolve(id: Id, key: Id, ctx: Ctx, value: Reason):
         return s.review.resolve(ctx, id, key, value.reason)
 
-    @app.post("/api/v1/shifts/{id}/correct/{key}")
+    @app.post("/api/v1/shifts/{id}/correct/{key}", response_model=Balance)
     def correct(id: Id, key: Id, ctx: Ctx, value: Correction):
         return s.review.correct(ctx, id, key, **value.model_dump())
 
-    @app.post("/api/v1/shifts/{id}/close")
+    @app.post("/api/v1/shifts/{id}/close", response_model=views.Closing)
     def close(id: Id, ctx: Ctx, value: CloseRequest):
         return s.close.execute(ctx, id, value)
 
-    @app.post("/api/v1/signals")
+    @app.post("/api/v1/signals", response_model=views.SignalResult)
     def signals(ctx: Ctx, values: Annotated[list[Signal], Field(min_length=1, max_length=5000)]):
         return {"received": s.feedback.record(ctx, values)}
 
@@ -247,7 +262,7 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     def approve_card(ctx: Ctx, sku: Id, version: int) -> Card:
         return s.desk.approve_card(ctx, sku, version)
 
-    @app.get("/api/v1/exchange/{id}")
+    @app.get("/api/v1/exchange/{id}", response_model=views.Exchange)
     def exchange(ctx: Ctx, id: Id):
         return s.desk.exchange(ctx, id)
 
@@ -263,7 +278,7 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     def retry_job(ctx: Ctx, value: Retry):
         s.jobs.retry(ctx, value.key, value.kind)
 
-    @app.post("/api/v1/shifts/{id}/receipts")
+    @app.post("/api/v1/shifts/{id}/receipts", response_model=views.Queued | views.ReceiptResult)
     def pos(ctx: Ctx, id: Id, value: ReceiptFile, deferred: bool = False):
         if deferred:
             return {"job": s.cash.defer(ctx, id, value)}
@@ -273,15 +288,15 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     def reconcile(ctx: Ctx, id: Id, value: Reason):
         s.desk.reconcile_pos(ctx, id, value.reason)
 
-    @app.post("/api/v1/shifts/{id}/catalogue")
+    @app.post("/api/v1/shifts/{id}/catalogue", response_model=Balance)
     def catalogue(ctx: Ctx, id: Id, value: Catalogue):
         return s.erp.execute(ctx, id, value)
 
-    @app.get("/api/v1/operations")
+    @app.get("/api/v1/operations", response_model=views.Operations)
     def operations(ctx: Ctx):
         return s.metrics.overview(ctx)
 
-    @app.get("/api/v1/models")
+    @app.get("/api/v1/models", response_model=views.Models)
     def models(ctx: Ctx):
         return s.rollout.overview(ctx)
 
@@ -306,7 +321,7 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     def rollback(ctx: Ctx, value: Reason, revision: Version) -> Deployment:
         return s.rollout.rollback(ctx, revision, value.reason)
 
-    @app.get("/api/v1/pilots")
+    @app.get("/api/v1/pilots", response_model=list[views.PilotReport])
     def pilots(ctx: Ctx, user: User):
         return s.portfolio.reports(ctx, user.stores)
 
@@ -314,7 +329,7 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     def start_pilot(ctx: Ctx, user: User, value: Design) -> Trial:
         return s.portfolio.register(ctx, user.stores, value)
 
-    @app.post("/api/v1/pilots/{id}/results")
+    @app.post("/api/v1/pilots/{id}/results", response_model=views.PilotReport)
     def pilot_results(id: Id, ctx: Ctx, user: User, rows: tuple[Day, ...]):
         return s.portfolio.finish(ctx, user.stores, id, rows)
 
@@ -322,21 +337,25 @@ def create_api(s: Services, lifespan=None) -> FastAPI:
     def set_terms(ctx: Ctx, value: Terms):
         s.portfolio.contract(ctx, value)
 
-    @app.post("/api/v1/charges")
+    @app.post("/api/v1/charges", response_model=views.ChargeResult)
     def charge(ctx: Ctx, value: Charge):
         return s.portfolio.charge(ctx, value)
 
-    @app.get("/api/v1/months/{period}")
+    @app.get("/api/v1/months/{period}", response_model=views.Statement)
     def monthly(ctx: Ctx, user: User, period: date):
         return s.portfolio.monthly(ctx, user.stores, period)
 
-    @app.get("/api/v1/network")
+    @app.get("/api/v1/network", response_model=list[views.Outcome])
     def network(user: User):
         return [
             row for store in user.stores for row in s.desk.report(s.access.context(user, store))
         ]
 
-    @app.get("/api/v1/network.csv")
+    @app.get(
+        "/api/v1/network.csv",
+        response_class=Response,
+        responses={200: {"content": {"text/csv": {"schema": {"type": "string"}}}}},
+    )
     def export(user: User):
         rows = network(user)
         stream = io.StringIO()
