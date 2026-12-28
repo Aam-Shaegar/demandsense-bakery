@@ -64,7 +64,7 @@ capacity:
 restore-check:
 	python tools/local_test.py -s --tb=short tests/resilience.py
 
-RELEASE ?= 1.2.0
+RELEASE ?= 1.3.0
 BUILD_REF ?= HEAD
 IMAGE_TREE := $(shell git rev-parse --verify "$(BUILD_REF)^{}")
 build_image = git archive --format=tar "$(IMAGE_TREE)" | docker build --target $(1) --label org.opencontainers.image.revision="$(IMAGE_TREE)" -t "demandsense/$(1):$(RELEASE)" -

@@ -15,7 +15,7 @@ def create_forecast_api(
 ) -> FastAPI:
     app = FastAPI(
         title="DemandSense Forecast",
-        version="1.2.0",
+        version="1.3.0",
         docs_url=None,
         redoc_url=None,
         lifespan=lifespan,

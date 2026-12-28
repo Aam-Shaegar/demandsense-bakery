@@ -118,6 +118,14 @@ def load(bundle, parent):
     return manifest
 
 
+def sync_directory(path):
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def write(home, name, data, mode=0o444):
     raw = data.encode() if isinstance(data, str) else data
     with tempfile.NamedTemporaryFile(dir=home, delete=False) as handle:
@@ -126,6 +134,7 @@ def write(home, name, data, mode=0o444):
         os.fchmod(handle.fileno(), mode)
         os.fsync(handle.fileno())
     Path(handle.name).replace(home / name)
+    sync_directory(home)
 
 
 def invite(home):
@@ -359,8 +368,8 @@ class Instance:
         self.project = project(home.name)
         self.env = environment(cfg)
 
-    def compose(self, *args, quiet=False):
-        cmd = [
+    def compose_args(self, *args):
+        return [
             "docker",
             "compose",
             "--env-file",
@@ -371,6 +380,9 @@ class Instance:
             str(self.home / "server.yaml"),
             *args,
         ]
+
+    def compose(self, *args, quiet=False):
+        cmd = self.compose_args(*args)
         if quiet:
             return command(*cmd, env=self.env)
         subprocess.run(cmd, check=True, env=self.env)
@@ -444,50 +456,157 @@ class Instance:
                 require(job.wait() == 0, "Не сохранён том " + key)
             return checksum
 
-    def backup(self, destination):
+    def snapshot_command(self, action):
+        return self.compose_args(
+            "run",
+            "--rm",
+            "--no-deps",
+            "--pull",
+            "never",
+            "-T",
+            "--entrypoint",
+            "python",
+            "prepare",
+            "-m",
+            "ds.snapshot",
+            action,
+        )
+
+    def deep_check(self):
+        result = json.loads(command(*self.snapshot_command("verify"), env=self.env))
+        require("manifest" in result and result["count"] >= 0, "Ошибка проверки хранилища")
+        print(
+            "Проверено объектов",
+            result["count"],
+            "байт",
+            result["size"],
+            "SHA256",
+            result["manifest"],
+        )
+
+    def pg(self, tool, *args):
+        return self.compose_args(
+            "exec", "-T", "--user", "postgres", "db", tool, "-U", "postgres", "-d", "bakery", *args
+        )
+
+    def online_copy(self, copy):
+        with subprocess.Popen(
+            self.snapshot_command("export"),
+            env=self.env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        ) as objects:
+            with objects.stdin:
+                snapshot = objects.stdout.readline(100).strip().decode("ascii")
+                require(
+                    re.fullmatch(r"[A-F0-9]{8}-[A-F0-9]{8}-\d+", snapshot), "Не создан снимок базы"
+                )
+                args = self.pg("pg_dump", "--format=custom", "--compress=0", "--snapshot", snapshot)
+                with (
+                    copy.open("database", "w", force_zip64=True) as stream,
+                    subprocess.Popen(
+                        args, env=self.env, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL
+                    ) as db,
+                ):
+                    database = digest(db.stdout, stream)
+                    require(db.wait() == 0, "Не выгружена база данных")
+                objects.stdin.write(b"objects\n")
+            with copy.open("blobs", "w", force_zip64=True) as stream:
+                blobs = digest(objects.stdout, stream)
+            require(objects.wait() == 0, "Не выгружены файлы объектов")
+        return {"database": database, "blobs": blobs}
+
+    def online_restore(self, copy):
+        self.compose(
+            "up", "-d", "--wait", "--wait-timeout", "180", "--pull", "never", "db", "gateway"
+        )
+        self.compose("run", "--rm", "--no-deps", "--pull", "never", "prepare", "initialize")
+        for key, args in (
+            (
+                "database",
+                self.pg(
+                    "pg_restore",
+                    "--clean",
+                    "--if-exists",
+                    "--exit-on-error",
+                    "--single-transaction",
+                ),
+            ),
+            ("blobs", self.snapshot_command("import")),
+        ):
+            with (
+                copy.open(key) as stream,
+                subprocess.Popen(args, env=self.env, stdin=subprocess.PIPE) as job,
+            ):
+                with job.stdin:
+                    shutil.copyfileobj(stream, job.stdin, 1024 * 1024)
+                require(job.wait() == 0, "Не восстановлена часть копии " + key)
+
+    def stop_services(self):
+        self.compose("--profile", "learning", "stop")
+        require(
+            not self.compose("ps", "--status", "running", "-q", quiet=True),
+            "Не все процессы остановлены",
+        )
+
+    def backup(self, destination, online=False, hold=False):
         self.check()
         require(not destination.exists(), "Укажите новый файл копии")
-        with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
-            path = Path(temp) / "snapshot.zip"
-            checksums = {}
-            with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED, compresslevel=2) as copy:
-                for key in CREDENTIALS:
-                    data = (self.home / key).read_bytes()
-                    checksums[key] = hashlib.sha256(data).hexdigest()
-                    copy.writestr(key, data)
-                try:
-                    self.compose("--profile", "learning", "stop")
-                    require(
-                        not self.compose("ps", "--status", "running", "-q", quiet=True),
-                        "Не все процессы остановлены",
+        require(not online or not hold, "Для смены версии требуется холодная копия")
+        stopped = False
+        saved = False
+        try:
+            with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+                path = Path(temp) / "snapshot.zip"
+                checksums = {}
+                with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED, compresslevel=2) as copy:
+                    if online:
+                        checksums = self.online_copy(copy)
+                    else:
+                        for key in CREDENTIALS:
+                            data = (self.home / key).read_bytes()
+                            checksums[key] = hashlib.sha256(data).hexdigest()
+                            copy.writestr(key, data)
+                        stopped = True
+                        self.stop_services()
+                        for key in VOLUMES:
+                            with copy.open(key, "w", force_zip64=True) as stream:
+                                checksums[key] = self.transfer(key, stream)
+                    copy.writestr(
+                        "backup.json",
+                        json.dumps(
+                            {
+                                "format": "logical-v1" if online else "volumes-v1",
+                                "network": self.cfg["network"],
+                                "commit": self.cfg["commit"],
+                                "checksums": checksums,
+                            }
+                        ),
                     )
-                    for key in VOLUMES:
-                        with copy.open(key, "w", force_zip64=True) as stream:
-                            checksums[key] = self.transfer(key, stream)
-                finally:
-                    self.start()
-                copy.writestr(
-                    "backup.json",
-                    json.dumps(
-                        {
-                            "network": self.cfg["network"],
-                            "commit": self.cfg["commit"],
-                            "checksums": checksums,
-                        }
-                    ),
-                )
-            with path.open("rb") as stream:
-                checksum = digest(stream)
-            os.link(path, destination)
-        print("Закрытая копия", destination, "SHA256", checksum)
+                with path.open("rb") as stream:
+                    os.fsync(stream.fileno())
+                    checksum = digest(stream)
+                with zipfile.ZipFile(path) as archive:
+                    validate_copy(archive, self.cfg)
+                os.link(path, destination)
+                sync_directory(destination.parent)
+            print("Закрытая копия", destination, "SHA256", checksum, flush=True)
+            saved = True
+        finally:
+            if stopped and not (hold and saved):
+                self.start()
 
     def restore(self, copy):
         write(self.home, "restoring", "1", 0o600)
-        self.compose("create", "--pull", "never", "--no-build", "db", "objects")
-        for key in VOLUMES:
-            with copy.open(key) as stream:
-                self.transfer(key, stream, True)
-        self.compose("up", "-d", "--wait", "--pull", "never", "db")
+        if logical(copy):
+            self.online_restore(copy)
+        else:
+            self.compose("create", "--pull", "never", "--no-build", "db", "objects")
+            for key in VOLUMES:
+                with copy.open(key) as stream:
+                    self.transfer(key, stream, True)
+            self.compose("up", "-d", "--wait", "--pull", "never", "db", "gateway")
+        self.deep_check()
         self.compose(
             "exec",
             "-T",
@@ -512,13 +631,76 @@ class Instance:
         print("Новое приглашение владельца", self.home / "owner-invitation.txt")
 
 
+def same_release(cfg, manifest):
+    return all(cfg[key] == manifest[key] for key in ("version", "commit", "images"))
+
+
+def transition(cfg, old, new, action):
+    require(
+        old["version"] == "1.2.0"
+        and old["commit"] == "d82abd89854ee3976bb245c37628350fe732fc4e"
+        and new["version"] == "1.3.0"
+        and new["upstream"] == old["upstream"]
+        and all(
+            new["checksums"].get(key) == old["checksums"][key] for key in ("server.yaml", "router")
+        ),
+        "Нет проверенного перехода между этими версиями",
+    )
+    source, target = (old, new) if action == "upgrade" else (new, old)
+    require(same_release(cfg, source), "Установленная версия отличается от исходной")
+    return cfg | {key: target[key] for key in ("version", "commit", "images")}
+
+
+def switch_release(instance, bundle, args):
+    home = instance.home
+    require(
+        args.previous and args.file and args.confirm == home.name and (home / "ready").is_file(),
+        "Укажите --previous с выпуском 1.2.0, --file для копии и --confirm ИМЯ",
+    )
+    require(
+        not any((args.host, args.cert, args.key, args.bind, args.port is not None)),
+        "Смена версии сохраняет адрес и сертификат",
+    )
+    with zipfile.ZipFile(args.previous) as previous:
+        new = json.loads(bundle.read("release.json"))
+        old = json.loads(previous.read("release.json"))
+        target_cfg = transition(instance.cfg, old, new, args.action)
+        target = Instance(home, target_cfg)
+        for package in (previous, bundle):
+            load(package, home.parent)
+    target.compose("config", "--quiet")
+    require(
+        "training"
+        not in instance.compose("ps", "--status", "running", "--services", quiet=True).splitlines(),
+        "Завершите обучение до смены версии",
+    )
+    instance.backup(args.file, hold=True)
+    try:
+        write(home, "config.json", json.dumps(target_cfg, indent=2), 0o600)
+        target.start()
+        if args.action == "upgrade":
+            target.deep_check()
+    except BaseException:
+        write(home, "config.json", json.dumps(instance.cfg, indent=2), 0o600)
+        print("Переход не завершён. Возвращаю выпуск", instance.cfg["version"], file=sys.stderr)
+        instance.start()
+        raise
+    print("Текущая версия", target_cfg["version"], target_cfg["commit"])
+
+
+def logical(copy):
+    kind = json.loads(copy.read("backup.json")).get("format", "volumes-v1")
+    require(kind in ("logical-v1", "volumes-v1"), "Неизвестный формат копии")
+    return kind == "logical-v1"
+
+
 def validate_copy(copy, manifest):
     record = json.loads(copy.read("backup.json"))
     require(record["commit"] == manifest["commit"], "Для восстановления нужна исходная версия")
     project(record["network"])
     checks = record["checksums"]
     require(
-        set(checks) == set(CREDENTIALS + VOLUMES)
+        set(checks) == set(VOLUMES if logical(copy) else CREDENTIALS + VOLUMES)
         and sorted(copy.namelist()) == sorted([*checks, "backup.json"]),
         "Неполная резервная копия",
     )
@@ -544,12 +726,13 @@ def create(home, bundle, manifest, args, copy=None):
         path = Path(scratch) / home.name
         path.mkdir(mode=0o700)
         certificates(path, cfg["host"], args.cert, args.key)
-        if copy:
+        if copy and not logical(copy):
             for name in CREDENTIALS:
                 write(path, name, copy.read(name))
-            write(path, "restoring", "1", 0o600)
         else:
             provision(path)
+        if copy:
+            write(path, "restoring", "1", 0o600)
         invite(path)
         write(path, "server.yaml", bundle.read("server.yaml"), 0o600)
         write(path, "router", bundle.read("router"))
@@ -565,6 +748,11 @@ def create(home, bundle, manifest, args, copy=None):
 
 def manage(home, bundle, args):
     action = args.action
+    require(not args.online or action == "backup", "Параметр --online применим к backup")
+    require(not args.deep or action == "check", "Параметр --deep применим к check")
+    require(
+        not args.previous or action in ("upgrade", "rollback"), "Уточните действие с --previous"
+    )
     if action == "restore":
         require(
             not home.exists() and args.file and args.sha256 and args.confirm == home.name,
@@ -584,7 +772,7 @@ def manage(home, bundle, args):
     cfg = json.loads((home / "config.json").read_text())
     manifest = json.loads(bundle.read("release.json"))
     require(
-        cfg["commit"] == manifest["commit"] and cfg["images"] == manifest["images"],
+        action in ("upgrade", "rollback") or same_release(cfg, manifest),
         "Для существующей установки нужен её файл выпуска",
     )
     instance = Instance(home, cfg)
@@ -592,15 +780,23 @@ def manage(home, bundle, args):
         not (home / "ready").exists() or instance.volumes() == set(VOLUMES),
         "Отсутствуют тома существующей установки. Восстановите копию под новым именем",
     )
-    if action == "status":
+    require(
+        all((home / name).read_bytes() == bundle.read(name) for name in ("server.yaml", "router")),
+        "Локальные настройки маршрутизации или запуска изменены",
+    )
+    if action in ("upgrade", "rollback"):
+        switch_release(instance, bundle, args)
+    elif action == "status":
         instance.compose("ps", "--all")
     elif action == "stop":
         instance.compose("--profile", "learning", "down")
     elif action == "check":
         instance.check()
+        if args.deep:
+            instance.deep_check()
     elif action == "backup":
         require(args.file, "Укажите --file для закрытой копии")
-        instance.backup(args.file)
+        instance.backup(args.file, online=args.online)
     elif action == "recover":
         require(args.confirm == home.name, "Подтвердите замену владельца через --confirm ИМЯ")
         instance.check()
@@ -640,6 +836,8 @@ def main():
             "status",
             "check",
             "stop",
+            "upgrade",
+            "rollback",
             "backup",
             "restore",
             "renew",
@@ -663,6 +861,9 @@ def main():
     parser.add_argument("--file", type=Path)
     parser.add_argument("--confirm")
     parser.add_argument("--sha256")
+    parser.add_argument("--online", action="store_true")
+    parser.add_argument("--deep", action="store_true")
+    parser.add_argument("--previous", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
     project(args.name)

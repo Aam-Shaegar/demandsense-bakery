@@ -73,7 +73,7 @@ def test_container_imports_and_independent_builds():
         "api": ["ds.bootstrap", "ds.worker"],
         "forecast": ["ds.inference"],
         "training": ["ds.ml.train", "ds.trainer"],
-        "admin": ["ds.admin"],
+        "admin": ["ds.admin", "ds.snapshot"],
         "lab": ["ds.lab"],
     }
     for image, modules in targets.items():

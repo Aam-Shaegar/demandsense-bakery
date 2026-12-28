@@ -52,8 +52,8 @@ EXPOSE 8000
 CMD ["uvicorn","ds.bootstrap:api","--factory","--host","0.0.0.0","--port","8000","--no-access-log","--no-proxy-headers"]
 FROM api AS admin
 COPY migrations migrations
-COPY ds/admin.py ds/installation.py ds/
-RUN --network=none python -c "import ds.admin"
+COPY ds/admin.py ds/installation.py ds/snapshot.py ds/
+RUN --network=none python -c "import ds.admin, ds.snapshot"
 ENTRYPOINT ["python","-m","ds.admin"]
 FROM api AS lab
 COPY migrations migrations

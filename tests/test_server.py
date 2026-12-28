@@ -134,3 +134,107 @@ def test_restore_bound_to_release_and_checked_before_use():
         copy.writestr("../unexpected", b"")
         with pytest.raises(ValueError):
             server.validate_copy(copy, dict(commit="version"))
+
+
+def test_logical_objects_are_bound_to_database_before_upload():
+    from ds.snapshot import export_objects, import_objects
+
+    class Storage:
+        def __init__(self):
+            self.data = {}
+
+        def get(self, key, digest):
+            assert hashlib.sha256(self.data[key]).hexdigest() == digest
+            return self.data[key]
+
+        def put(self, key, body):
+            self.data[key] = body
+            return hashlib.sha256(body).hexdigest()
+
+    source = Storage()
+    source.data = {"b": b"\x00\n\xff", "a": b"abc", "extra": b"uncommitted"}
+    files = {k: hashlib.sha256(source.data[k]).hexdigest() for k in ("b", "a")}
+    saved = io.BytesIO()
+    export_objects(files, source, saved)
+    raw = saved.getvalue()
+    target = Storage()
+    import_objects(files, target, io.BytesIO(raw))
+    assert target.data == {"a": b"abc", "b": b"\x00\n\xff"}
+    for broken in (
+        raw[:-1],
+        raw + b"x",
+        raw.replace(b"abc", b"xyz"),
+        raw.replace(b" 3\n", b" -1\n"),
+        raw[2:],
+    ):
+        with pytest.raises(ValueError):
+            import_objects(files, Storage(), io.BytesIO(broken))
+    missing = Storage()
+    with pytest.raises(ValueError):
+        import_objects({"other": "0" * 64}, missing, io.BytesIO(raw))
+    assert not missing.data
+    import_objects({}, missing, io.BytesIO(b"end\n"))
+
+
+def test_online_copy_omits_service_keys_and_refuses_extra_entries():
+    with zipfile.ZipFile(io.BytesIO(), "w") as archive:
+        checks = {}
+        for name in server.VOLUMES:
+            archive.writestr(name, b"body")
+            checks[name] = hashlib.sha256(b"body").hexdigest()
+        archive.writestr(
+            "backup.json",
+            json.dumps(
+                dict(format="logical-v1", network="alpha", commit="version", checksums=checks)
+            ),
+        )
+        assert server.validate_copy(archive, {"commit": "version"}) == "alpha"
+        archive.writestr("owner", b"extra")
+        with pytest.raises(ValueError):
+            server.validate_copy(archive, {"commit": "version"})
+
+
+def test_update_and_rollback_allow_only_identical_storage_and_original_revision():
+    old = dict(
+        version="1.2.0",
+        commit="d82abd89854ee3976bb245c37628350fe732fc4e",
+        images={"api": "previous"},
+        upstream={"db": "original", "objects": "original"},
+        checksums={"router": "first", "server.yaml": "same"},
+    )
+    new = old | dict(version="1.3.0", commit="next", images={"api": "current"})
+    cfg = old | dict(network="alpha", port=15381, host="client.example")
+    upgraded = server.transition(cfg, old, new, "upgrade")
+    assert upgraded["port"] == cfg["port"] and upgraded["images"] == new["images"]
+    assert server.transition(upgraded, old, new, "rollback") == cfg
+    for changes in (dict(version="2.0.0"), dict(upstream={}), dict(checksums={"router": "other"})):
+        with pytest.raises(ValueError):
+            server.transition(cfg, old, new | changes, "upgrade")
+    with pytest.raises(ValueError):
+        server.transition(cfg, old | dict(commit="unknown"), new, "upgrade")
+    with pytest.raises(ValueError):
+        server.transition(upgraded, old, new, "upgrade")
+
+
+def test_failed_backup_restarts_services_and_does_not_publish(tmp_path, monkeypatch):
+    cfg = dict(network="alpha", images={}, bind="127.0.0.1", port=1234, commit="revision")
+    home = tmp_path / "alpha"
+    home.mkdir()
+    server.provision(home)
+    instance = server.Instance(home, cfg)
+    calls = []
+    for action in ("check", "stop_services", "start"):
+        monkeypatch.setattr(instance, action, lambda action=action: calls.append(action))
+
+    def fail(key, stream):
+        raise OSError("full")
+
+    monkeypatch.setattr(instance, "transfer", fail)
+    dest = tmp_path / "backup.zip"
+    with pytest.raises(OSError):
+        instance.backup(dest, hold=True)
+    assert calls == ["check", "stop_services", "start"] and not dest.exists()
+    dest.write_bytes(b"keep")
+    with pytest.raises(ValueError):
+        instance.backup(dest)
+    assert dest.read_bytes() == b"keep" and calls.count("stop_services") == 1

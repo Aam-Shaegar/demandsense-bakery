@@ -7,6 +7,8 @@ import ssl
 import sys
 import tempfile
 import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from secrets import token_hex
@@ -221,7 +223,50 @@ def free_port():
         return str(test.getsockname()[1])
 
 
-def exercise(bundle, home, other):
+def change_brand(user, name):
+    revision = user.get("company").raise_for_status().json()["revision"]
+    user.put("company", headers={"If-Match": str(revision)}, json={"name": name}).raise_for_status()
+
+
+def migrate(bundle, previous, home):
+    def execute(file, *args):
+        return command(
+            sys.executable, "-I", file, "--root", home.parent, "--name", home.name, *args
+        )
+
+    execute(previous, "--port", free_port())
+    site = instance(home)
+    with client(site) as user:
+        plan = operate(site, user)
+        originals = {
+            key: (home / key).read_bytes()
+            for key in ("owner", "owner-invitation.txt", "ca", "site_cert", "app_aws")
+        }
+        for action, expected in (("upgrade", "1.3.0"), ("rollback", "1.2.0")):
+            backup = home.parent / (action + ".zip")
+            execute(
+                bundle, action, "--previous", previous, "--file", backup, "--confirm", home.name
+            )
+            assert backup.is_file() and instance(home).cfg["version"] == expected
+            assert originals == {key: (home / key).read_bytes() for key in originals}
+            assert plan == replan(user)
+            if action == "upgrade":
+                change_brand(user, "Пекарня после обновления")
+            else:
+                assert (
+                    user.get("me").raise_for_status().json()["brand"]["name"]
+                    == "Пекарня после обновления"
+                )
+        execute(previous, "check")
+    return {
+        "upgrade": True,
+        "rollback": True,
+        "retained_edits": True,
+        "previous": site.cfg["commit"],
+    }
+
+
+def exercise(bundle, home, other, reserve):
     def execute(target, *args):
         return command(
             sys.executable, "-I", bundle, "--root", target.parent, "--name", target.name, *args
@@ -258,33 +303,58 @@ def exercise(bundle, home, other):
         original = (home / "owner-invitation.txt").read_bytes()
         execute(home)
         assert original == (home / "owner-invitation.txt").read_bytes() and replan(user) == plan
+        live = home.parent / "online.zip"
+        containers = set(site.compose("ps", "-q", quiet=True).splitlines())
+        probes = 0
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(execute, home, "backup", "--online", "--file", live)
+            while not result.done():
+                user.get("me").raise_for_status()
+                probes += 1
+                time.sleep(0.5)
+            result.result()
+        assert probes and containers == set(site.compose("ps", "-q", quiet=True).splitlines())
+        with zipfile.ZipFile(live) as archive:
+            assert set(archive.namelist()) == {"database", "blobs", "backup.json"}
+        change_brand(user, "Пекарня после снимка")
         backup = home.parent / "cold.zip"
         execute(home, "backup", "--file", backup)
-        with backup.open("rb") as stream:
-            checksum = digest(stream)
         assert replan(user) == plan
         execute(home, "stop")
-        execute(
-            other,
-            "restore",
-            "--file",
-            backup,
-            "--sha256",
-            checksum,
-            "--port",
-            free_port(),
-            "--confirm",
-            other.name,
-        )
-        restored = instance(other)
-        with client(restored) as fresh:
-            fresh.cookies.update(user.cookies)
-            assert fresh.get("me").status_code == 401
-            fresh.cookies.clear()
-            enroll(restored, fresh, False)
-            assert replan(fresh) == plan
-            assert saved <= objects(restored)
-            execute(other, "check")
+        for target, source, brand in (
+            (other, live, "Северная пекарня"),
+            (reserve, backup, "Пекарня после снимка"),
+        ):
+            with source.open("rb") as stream:
+                checksum = digest(stream)
+            execute(
+                target,
+                "restore",
+                "--file",
+                source,
+                "--sha256",
+                checksum,
+                "--port",
+                free_port(),
+                "--confirm",
+                target.name,
+            )
+            restored = instance(target)
+            if source == live:
+                assert all(
+                    (home / key).read_bytes() != (target / key).read_bytes()
+                    for key in ("owner", "app_aws", "ca")
+                )
+            with client(restored) as fresh:
+                fresh.cookies.update(user.cookies)
+                assert fresh.get("me").status_code == 401
+                fresh.cookies.clear()
+                enroll(restored, fresh, False)
+                assert fresh.get("me").raise_for_status().json()["brand"]["name"] == brand
+                assert replan(fresh) == plan
+                assert saved <= objects(restored)
+                execute(target, "check", "--deep")
+            execute(target, "stop")
     arch = command("docker", "info", "--format", "{{.Architecture}}")
     return dict(
         commit=site.cfg["commit"],
@@ -303,6 +373,13 @@ def exercise(bundle, home, other):
         loads=len(plan["loads"]),
         repeated_deploy=True,
         backup=True,
+        online_backup=True,
+        online_requests=probes,
+        unchanged_containers=True,
+        logical_restore=True,
+        rotated_services=True,
+        separate_snapshots=True,
+        deep_check=True,
         restored=True,
         former_session=401,
         objects=len(saved),
@@ -314,6 +391,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--native", action="store_true")
+    parser.add_argument("--previous", type=Path)
     args = parser.parse_args()
     if args.native:
         assert command("uname", "-sm") == "Linux x86_64"
@@ -322,13 +400,15 @@ def main():
     root = Path(".state").resolve()
     root.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root, prefix="server-") as directory:
-        home, other = (Path(directory) / ("test-" + token_hex(6)) for _ in range(2))
+        homes = [Path(directory) / ("test-" + token_hex(6)) for _ in range(4)]
         try:
-            result = exercise(args.bundle, home, other)
+            result = exercise(args.bundle, *homes[:3])
+            if args.previous:
+                result.update(migrate(args.bundle, args.previous, homes[3]))
             print(json.dumps(result, indent=2))
             args.bundle.with_suffix(".test.json").write_text(json.dumps(result, indent=2) + "\n")
         finally:
-            for path in (home, other):
+            for path in homes:
                 if (path / "config.json").is_file():
                     instance(path).compose(
                         "--profile", "learning", "down", "--volumes", "--remove-orphans"
